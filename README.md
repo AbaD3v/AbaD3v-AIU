@@ -138,6 +138,10 @@ npm start
 3. Включите регистрацию по электронной почте и её подтверждение. Для отправки писем студентам вне команды проекта настройте [свой SMTP](https://supabase.com/docs/guides/auth/auth-smtp).
 4. Скопируйте `.env.example` в `.env.local`. Заполните `NEXT_PUBLIC_SUPABASE_URL` адресом проекта и `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` ключом `sb_publishable_…`. При публикации задайте эти переменные в окружении сборки и заново выполните `npm run build`. В статическую сборку попадает публичный ключ. Доступ к строкам проверяют политики PostgreSQL.
 
+### SQL-помощник
+
+Настройка миграции, секретов Groq, Edge Function и контракта вызова описана отдельно. [Подключение SQL-помощника](supabase/functions/sql-assistant/README.md).
+
 ### Вход через Google
 
 1. В [Google Auth Platform](https://console.cloud.google.com/auth/clients) создайте OAuth-клиент типа **Web application**. В **Authorized redirect URIs** добавьте `https://<project-ref>.supabase.co/auth/v1/callback`. Для проекта CodeProof SQL `project-ref` — `exnssqjmigddfqasuznb`.
