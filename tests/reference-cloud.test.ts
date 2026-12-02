@@ -3,6 +3,7 @@ import { test } from "node:test";
 import React from "react";
 import { referenceCardFields, referenceCardKey, resolveName } from "../app/lib/site-names/registry";
 import { tasks } from "../app/lib/sql/course";
+import { resolveReferenceCard } from "../app/lib/sql/reference";
 
 test("cloud reference batches reload public content, preserve cache on failure and round-trip reset", async (context) => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://reference-test.supabase.co";
@@ -17,15 +18,18 @@ test("cloud reference batches reload public content, preserve cache on failure a
       location: { pathname: "/", hash: "", href: "http://localhost/" } }) });
   const { getSupabase } = await import("../app/lib/supabase/client");
   const { refreshAccounts } = await import("../app/lib/accounts/store");
-  const { refreshCloudNames, saveSiteNames, useNameValues, useNamesLoadStatus } = await import("../app/lib/site-names/store");
+  const { refreshCloudNames, saveSiteNames, useNameDefaults, useNameValues, useNamesLoadStatus } = await import("../app/lib/site-names/store");
   const client = getSupabase();
   let role = "admin";
   let signedIn = true;
   let failWrite = false;
   let failRead = false;
   const remote = new Map<string, string | null>();
+  const publishedExample = "SELECT name FROM products LIMIT 2;";
+  const example = referenceCardKey("first-query", "example");
   // Older keys still occupy rows in the public query, before the reference cards.
   for (let index = 0; index < 500; index++) remote.set(`legacy.${index}`, "Старое название");
+  remote.set(example, null);
   let writes = 0;
   let lastBatch: { key: string; value: string | null }[] = [];
   const userId = "12345678-1234-1234-1234-123456789abc";
@@ -39,7 +43,9 @@ test("cloud reference batches reload public content, preserve cache on failure a
             range: async (from: number, to: number) => {
               if (failRead && from > 0) return { data: null, error: new Error("offline") };
               const rows = [...remote].sort(([a], [b]) => a.localeCompare(b)).slice(from, to + 1);
-              return { data: rows.map(([key, value]) => ({ key, value })), error: null };
+              return { data: rows.map(([key, value]) => ({
+                key, value, default_value: key === example ? publishedExample : null,
+              })), error: null };
             },
           };
         },
@@ -60,12 +66,13 @@ test("cloud reference batches reload public content, preserve cache on failure a
     return query;
   }) as unknown as typeof client.from;
   const title = referenceCardKey("first-query", "title");
-  const example = referenceCardKey("first-query", "example");
-
   try {
     await refreshAccounts();
     await refreshCloudNames();
     assert.equal(useNamesLoadStatus(), "ready");
+    assert.equal(useNameDefaults()[example], publishedExample);
+    assert.equal(resolveReferenceCard(tasks[0], useNameValues(), { names: { products: "goods" }, rows: {} },
+      useNameDefaults()).example, 'SELECT name FROM "goods" LIMIT 2;');
     const changes = Object.fromEntries(referenceCardFields.map((field) => [referenceCardKey("first-query", field), `Правка ${field}\nSQL` ]));
     await saveSiteNames(changes);
     assert.equal(writes, 1, "all four card fields use a single database batch");
@@ -95,7 +102,7 @@ test("cloud reference batches reload public content, preserve cache on failure a
     assert.ok(lastBatch.every((row) => row.value === null));
     await refreshCloudNames();
     assert.equal(useNameValues()[title], undefined);
-    assert.equal(resolveName(example, useNameValues()), tasks[0].example);
+    assert.equal(resolveName(example, useNameValues(), useNameDefaults()), publishedExample);
 
     const beforeInvalid = writes;
     await assert.rejects(saveSiteNames({ [example]: "x".repeat(2001) }), /2000/);

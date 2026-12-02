@@ -64,9 +64,7 @@ export default function NotesPage() {
               notes: event.target.value,
             }))
           }
-          placeholder={
-            "Например:\n\nWHERE фильтрует строки, а HAVING — группы.\n\nЧтобы найти строки без пары, использую LEFT JOIN и IS NULL.\n\nМой полезный запрос:\n"
-          }
+          placeholder={name("notes.placeholder")}
         />
         <footer>
           {state.notes.length.toLocaleString("ru-RU")} / 50 000 символов

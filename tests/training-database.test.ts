@@ -45,6 +45,15 @@ test("renaming the training schema and editing rows preserves all lesson checks"
     'SELECT "demo_name" FROM "demo_products" WHERE "demo_name" = \'products\'');
 });
 
+test("grading uses the supplied reference SQL with the published schema", async () => {
+  const SQL = await initSqlJs();
+  const config = parseTrainingDatabase({ ...defaultTrainingDatabase, names: { products: "goods" } });
+  const reference = "SELECT name FROM products";
+  const submission = "SELECT name FROM goods";
+  assert.equal(gradeQuery(SQL, "first-query", submission, config).passed, false);
+  assert.equal(gradeQuery(SQL, "first-query", submission, config, reference).passed, true);
+});
+
 test("training database validation rejects duplicate names and broken relationships", async () => {
   assert.throws(() => parseTrainingDatabase({ names: { products: "catalog", customers: "catalog" }, rows: {} }), /имя/);
   const SQL = await initSqlJs();

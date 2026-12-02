@@ -1,6 +1,6 @@
 "use client";
 import { difficultyNames, checkNames } from "@/app/lib/site-names/registry";
-import { refreshCloudNames, useNamesLoadStatus, useSiteNames } from "@/app/lib/site-names/store";
+import { refreshCloudNames, useNameDefaults, useNamesLoadStatus, useSiteNames } from "@/app/lib/site-names/store";
 import { useAccounts } from "@/app/lib/accounts/store";
 import { lessonFieldKey } from "@/app/lib/site-names/practice-lesson";
 import dynamic from "next/dynamic";
@@ -178,6 +178,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
   const chatScroll = useRef<HTMLDivElement>(null);
   const name = useSiteNames();
   const namesStatus = useNamesLoadStatus();
+  const originalContent = useNameDefaults();
   const accounts = useAccounts();
   const quizQuestions = useQuizQuestions(taskId);
   const { config, status: databaseStatus } = useTrainingDatabase();
@@ -302,7 +303,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
     try {
       const response =
         action === "check"
-          ? await client.grade(taskId, code, config)
+          ? await client.grade(taskId, code, config, originalContent[lessonFieldKey(taskId, "solution")])
           : await client.run(code, config);
       if (
         !alive.current ||
@@ -717,7 +718,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
                 <button type="button" ref={panel.toggle} className={`button ${layout.toggleChat}`}
                   aria-controls="sql-assistant-panel" aria-expanded={panel.open}
                   onClick={(event) => panel.open ? panel.close() : panel.show(event.currentTarget)}>
-                  <MessageCircle size={16} aria-hidden="true" />ИИ-помощник
+                  <MessageCircle size={16} aria-hidden="true" />{name("practice.assistantToggle")}
                 </button>
                 {busy && (
                   <button className="button button-run" onClick={stop}>
@@ -1060,7 +1061,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
             data-docked={panel.docked} aria-labelledby="sql-assistant-heading"
             onCancel={(event) => { event.preventDefault(); panel.close(); }}>
             <button ref={panel.dismiss} type="button" className={layout.closeChat}
-              aria-label="Закрыть помощник" title="Закрыть помощник" onClick={panel.close}>
+              aria-label={name("practice.assistantClose")} title={name("practice.assistantClose")} onClick={panel.close}>
               <X size={18} aria-hidden="true" />
             </button>
             <div ref={chatScroll} className={layout.chatScroll}>

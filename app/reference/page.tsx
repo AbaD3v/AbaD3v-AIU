@@ -1,5 +1,5 @@
 "use client";
-import { refreshCloudNames, useNamesLoadStatus, useNameValues, useSiteNames } from "@/app/lib/site-names/store";
+import { refreshCloudNames, useNameDefaults, useNamesLoadStatus, useNameValues, useSiteNames } from "@/app/lib/site-names/store";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, Search } from "lucide-react";
@@ -13,11 +13,12 @@ export default function ReferencePage() {
   const { config } = useTrainingDatabase();
   const loadStatus = useNamesLoadStatus();
   const values = useNameValues();
+  const defaults = useNameDefaults();
   const [search, setSearch] = useState("");
   const cards = tasks.map((task, index) => ({
     id: task.id,
     number: index + 1,
-    ...resolveReferenceCard(task, values, config),
+    ...resolveReferenceCard(task, values, config, defaults),
   }));
   const selected = cards.filter((card) =>
     `${card.tags} ${card.title} ${card.theory} ${card.example}`
@@ -29,7 +30,7 @@ export default function ReferencePage() {
       <PageHeading
         eyebrow={name("reference.eyebrow")}
         title={name("reference.heading")}
-        description="Короткая теория, рабочие примеры и задания, в которых можно сразу попробовать."
+        description={name("reference.description")}
       />
       <div className="reference-toolbar">
         <label className="search-input">
@@ -49,27 +50,14 @@ export default function ReferencePage() {
       <div className="query-order">
         <span>{name("reference.order")}</span>
         <div>
-          {[
-            "SELECT",
-            "FROM",
-            "JOIN … ON",
-            "WHERE",
-            "GROUP BY",
-            "HAVING",
-            "ORDER BY",
-            "LIMIT",
-          ].map((step, i) => (
-            <span key={step}>
+          {name("reference.orderSteps").split("\n").filter(Boolean).map((step, i) => (
+            <span key={`${i}:${step}`}>
               {i > 0 && <i>→</i>}
               <code>{step}</code>
             </span>
           ))}
         </div>
-        <p>
-          Логически строки сначала формируются через FROM / JOIN, затем
-          фильтруются и группируются. Сортировка и LIMIT применяются к итоговому
-          результату.
-        </p>
+        <p>{name("reference.orderExplanation")}</p>
       </div>
       {loadStatus === "loading" && <p role="status">Загружаем справочник…</p>}
       {loadStatus === "error" && <div role="alert">

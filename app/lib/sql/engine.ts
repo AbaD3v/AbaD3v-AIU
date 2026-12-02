@@ -1,7 +1,7 @@
 import type { Database, SqlJsStatic } from "sql.js";
 import { checkFeedbackNames, formatCheckFeedback, type CheckFeedback } from "./check-feedback";
 import { DATASET_COUNT, schemaSql, tables, type Cell } from "./schema";
-import { getTask, tasks } from "./course";
+import { getTask, tasks, type Task } from "./course";
 import {
   databaseIdentifier,
   defaultTrainingDatabase,
@@ -57,7 +57,9 @@ export function buildDatabase(
   }
 }
 
-export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatabase) {
+export type TrainingValidationSql = Record<string, Partial<Pick<Task, "solution" | "example">>>;
+
+export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatabase, lessonSql?: TrainingValidationSql) {
   const renamed = Object.keys(config.names).length > 0;
   for (let variant = 0; variant < DATASET_COUNT; variant++) {
     const db = buildDatabase(SQL, variant, config);
@@ -65,7 +67,8 @@ export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatab
       const original = renamed ? buildDatabase(SQL, variant, { ...config, names: {} }) : db;
       try {
         for (const task of tasks) {
-          for (const sql of [task.solution, task.example]) {
+          const stored = lessonSql?.[task.id];
+          for (const sql of [stored?.solution ?? task.solution, stored?.example ?? task.example]) {
             const expected = executeQuery(original, sql);
             const actual = renamed ? executeQuery(db, trainingSql(sql, config)) : expected;
             if (!compareResults(actual, expected, task.ordered).passed) {
@@ -178,13 +181,14 @@ export function gradeQuery(
   taskId: string,
   sql: string,
   config = defaultTrainingDatabase,
+  referenceSql?: string,
 ): GradeResult {
   const task = getTask(taskId);
   if (!task) throw new Error("Задание не найдено.");
   const checks: Check[] = [];
   let result: QueryResult | undefined;
   const labels = ["Учебная база", "Другие данные", "Граничные случаи"];
-  const solution = trainingSql(task.solution, config);
+  const solution = trainingSql(referenceSql ?? task.solution, config);
   for (let variant = 0; variant < DATASET_COUNT; variant++) {
     const db = buildDatabase(SQL, variant, config);
     try {

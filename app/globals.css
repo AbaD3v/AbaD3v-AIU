@@ -695,6 +695,8 @@ select {
 }
 .mini-query code {
   line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .mini-query em {
   font-style: normal;

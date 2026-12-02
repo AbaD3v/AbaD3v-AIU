@@ -5,6 +5,7 @@ import {
   gradeQuery,
   friendlyError,
   validateTrainingDatabase,
+  type TrainingValidationSql,
 } from "./engine";
 import { defaultTrainingDatabase, parseTrainingDatabase } from "./training-database";
 
@@ -22,6 +23,8 @@ self.onmessage = async (
     sql?: string;
     taskId?: string;
     database?: unknown;
+    referenceSql?: string;
+    lessonSql?: TrainingValidationSql;
   }>,
 ) => {
   const { id, type, sql = "", taskId = "" } = event.data;
@@ -35,12 +38,12 @@ self.onmessage = async (
       ? defaultTrainingDatabase
       : parseTrainingDatabase(event.data.database);
     if (type === "validate-database") {
-      validateTrainingDatabase(SQL, config);
+      validateTrainingDatabase(SQL, config, event.data.lessonSql);
       self.postMessage({ id, data: true });
       return;
     }
     if (type === "grade") {
-      self.postMessage({ id, data: gradeQuery(SQL, taskId, sql, config) });
+      self.postMessage({ id, data: gradeQuery(SQL, taskId, sql, config, event.data.referenceSql) });
       return;
     }
     const db = buildDatabase(SQL, 0, config);

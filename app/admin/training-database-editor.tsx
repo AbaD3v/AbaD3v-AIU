@@ -2,7 +2,10 @@
 
 import { Check, Database, GitBranch, KeyRound, Plus, RotateCcw, Search, Table2, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { lessonFieldKey } from "@/app/lib/site-names/practice-lesson";
+import { useNameDefaults } from "@/app/lib/site-names/store";
 import { SqlClient } from "@/app/lib/sql/client";
+import { tasks } from "@/app/lib/sql/course";
 import { DATASET_COUNT, tables } from "@/app/lib/sql/schema";
 import {
   defaultTrainingDatabase,
@@ -36,6 +39,7 @@ function editDatabase(config: TrainingDatabase): Draft {
 
 export default function TrainingDatabaseEditor() {
   const published = useTrainingDatabase();
+  const lessonDefaults = useNameDefaults();
   const [editing, setEditing] = useState<{ draft: Draft; revision: string | null } | null>(null);
   const [selected, setSelected] = useState(tables[0].name);
   const [tab, setTab] = useState<"rows" | "schema">("rows");
@@ -94,7 +98,11 @@ export default function TrainingDatabaseEditor() {
           row.map((value, index) => item.fields[index].type === "TEXT" || !value.trim() ? value : Number(value)),
         )])),
       });
-      await worker.validateDatabase(config);
+      const lessonSql = Object.fromEntries(tasks.map(({ id }) => [id, {
+        solution: lessonDefaults[lessonFieldKey(id, "solution")],
+        example: lessonDefaults[lessonFieldKey(id, "example")],
+      }]));
+      await worker.validateDatabase(config, lessonSql);
       if (publish) {
         await publishTrainingDatabase(config, editing.revision);
         setEditing(null);
