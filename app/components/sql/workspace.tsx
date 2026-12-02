@@ -35,7 +35,7 @@ import { tasks, getTask, taskHref } from "@/app/lib/sql/course";
 import { trainingTables, trainingTask } from "@/app/lib/sql/training-database";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { SqlClient } from "@/app/lib/sql/client";
-import type { QueryResult, GradeResult } from "@/app/lib/sql/engine";
+import type { QueryResult, GradeResult, Check as SqlCheck } from "@/app/lib/sql/engine";
 import {
   useStudy,
   getStudyScope,
@@ -153,6 +153,9 @@ export default function Workspace({ taskId }: { taskId: string }) {
       setLoadError((error as Error).message);
     }
   };
+  const checkMessage = (check: SqlCheck) => check.feedback
+    ? formatCheckFeedback(name(check.feedback.key), check.feedback.counts)
+    : check.message;
   const execute = async (action: "run" | "check") => {
     if (busyRef.current || !ready || databaseStatus !== "ready" || !code.trim()) return;
     const currentRequest = ++requestId.current;
@@ -176,6 +179,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
         return;
       const checked = action === "check" ? (response as GradeResult) : null;
       const output = checked ? checked.result : (response as QueryResult);
+      const firstFailedCheck = checked?.checks.find((check) => !check.passed);
       setResult(output);
       setGrade(checked);
       addAttempt({
@@ -185,6 +189,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
         success: checked ? checked.passed : true,
         rows: output.rows.length,
         elapsed: output.elapsed,
+        error: firstFailedCheck ? checkMessage(firstFailedCheck) : undefined,
       });
     } catch (error) {
       if (
@@ -807,7 +812,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
                           </span>
                           <div>
                             <strong>{checkNames[i] ? name(checkNames[i]) : check.label}</strong>
-                            <p>{check.feedback ? formatCheckFeedback(name(check.feedback.key), check.feedback.counts) : check.message}</p>
+                            <p>{checkMessage(check)}</p>
                           </div>
                           <span>{i + 1}/{grade.checks.length}</span>
                         </div>

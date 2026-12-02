@@ -12,12 +12,14 @@ export default function RestoreQuery({
   taskId,
   sql,
   navigate = false,
+  confirmSavedDraft = false,
   children,
   className = "text-button",
 }: {
   taskId: string;
   sql: string;
   navigate?: boolean;
+  confirmSavedDraft?: boolean;
   children?: ReactNode;
   className?: string;
 }) {
@@ -27,7 +29,8 @@ export default function RestoreQuery({
   const [confirm, setConfirm] = useState(false);
   const [notice, setNotice] = useState("");
   const starter = name(lessonFieldKey(taskId, "starter"));
-  const draft = state.drafts[taskId] ?? starter;
+  const savedDraft = state.drafts[taskId];
+  const draft = savedDraft ?? starter;
   function restore() {
     saveDraft(taskId, sql);
     setConfirm(false);
@@ -38,11 +41,10 @@ export default function RestoreQuery({
       <button
         className={className}
         onClick={() => {
-          if (
-            draft.trim() &&
-            draft !== sql &&
-            draft !== starter
-          ) {
+          const hasDraftToReplace = confirmSavedDraft
+            ? savedDraft !== undefined
+            : draft.trim() !== "" && draft !== starter;
+          if (hasDraftToReplace && draft !== sql) {
             setNotice("");
             setConfirm(true);
           } else restore();

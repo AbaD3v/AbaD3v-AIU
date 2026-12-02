@@ -6,10 +6,13 @@ import { ArrowUpRight, Check, History, Search, X } from "lucide-react";
 import { useAccounts } from "@/app/lib/accounts/store";
 import { getStudyScope, useStudy } from "@/app/lib/sql/store";
 import { tasks } from "@/app/lib/sql/course";
+import type { HistoryEntry } from "@/app/lib/sql/progress";
 import { PageHeading } from "@/app/components/sql/ui";
 import RestoreQuery from "@/app/components/sql/restore-query";
 import { actionOptions, defaultFilters, readFilters, resultOptions, saveFilters } from "./history-filters";
+import MistakeReviewList from "./mistake-review-list";
 import styles from "./history-filters.module.css";
+import reviewStyles from "./mistake-review.module.css";
 
 export default function HistoryPage() {
   const name = useSiteNames();
@@ -34,7 +37,47 @@ export default function HistoryPage() {
 function HistoryForScope({ storageKey }: { storageKey: string | null }) {
   const name = useSiteNames();
   const state = useStudy();
+  const [view, setView] = useState<"attempts" | "mistakes">("attempts");
   const [filters, setFilters] = useState(() => readFilters(storageKey));
+
+  function updateFilters(next: typeof filters) {
+    setFilters(next);
+    saveFilters(storageKey, next);
+  }
+
+  return (
+    <>
+      <div className={reviewStyles.viewSwitch} role="group" aria-label="Режим истории">
+        <button
+          type="button"
+          className={reviewStyles.viewButton}
+          aria-pressed={view === "attempts"}
+          onClick={() => setView("attempts")}
+        >
+          {name("history.allAttempts")}
+        </button>
+        <button
+          type="button"
+          className={reviewStyles.viewButton}
+          aria-pressed={view === "mistakes"}
+          onClick={() => setView("mistakes")}
+        >
+          Работа над ошибками
+        </button>
+      </div>
+      {view === "mistakes"
+        ? <MistakeReviewList study={state} />
+        : <HistoryAttempts history={state.history} filters={filters} onFiltersChange={updateFilters} />}
+    </>
+  );
+}
+
+function HistoryAttempts({ history, filters, onFiltersChange }: {
+  history: HistoryEntry[];
+  filters: typeof defaultFilters;
+  onFiltersChange: (filters: typeof defaultFilters) => void;
+}) {
+  const name = useSiteNames();
   const query = filters.search.trim().toLowerCase();
   const actionOption = actionOptions.find((option) => option.value === filters.action);
   const resultOption = resultOptions.find((option) => option.value === filters.result);
@@ -44,7 +87,7 @@ function HistoryForScope({ storageKey }: { storageKey: string | null }) {
     { key: "result", label: resultOption && name(resultOption.nameKey) },
     { key: "search", label: filters.search && `${name("history.searchChip")} «${filters.search}»` },
   ] as const;
-  const entries = state.history.filter((entry) => {
+  const entries = history.filter((entry) => {
     const result = entry.success ? "success" : "failure";
     if (filters.taskId && filters.taskId !== entry.taskId) return false;
     if (filters.action && filters.action !== entry.action) return false;
@@ -56,13 +99,8 @@ function HistoryForScope({ storageKey }: { storageKey: string | null }) {
     );
   });
 
-  function updateFilters(next: typeof filters) {
-    setFilters(next);
-    saveFilters(storageKey, next);
-  }
-
   function setFilter(key: keyof typeof filters, value: string) {
-    updateFilters({ ...filters, [key]: value });
+    onFiltersChange({ ...filters, [key]: value });
   }
 
   return (
@@ -137,7 +175,7 @@ function HistoryForScope({ storageKey }: { storageKey: string | null }) {
           type="button"
           className="button button-secondary"
           disabled={!chips.some((chip) => chip.label)}
-          onClick={() => updateFilters(defaultFilters)}
+          onClick={() => onFiltersChange(defaultFilters)}
         >
           {name("catalog.clearFilters")}
         </button>
@@ -195,14 +233,14 @@ function HistoryForScope({ storageKey }: { storageKey: string | null }) {
         <div className="empty-state">
           <History size={35} />
           <h2>
-            {state.history.length ? name("history.noMatches") : name("history.empty")}
+            {history.length ? name("history.noMatches") : name("history.empty")}
           </h2>
           <p>
-            {state.history.length
+            {history.length
               ? "Измените поиск или сбросьте фильтры."
               : "Запускай SQL в заданиях — здесь появятся запросы и результаты проверок."}
           </p>
-          {state.history.length === 0 && (
+          {history.length === 0 && (
             <Link href="/" className="button button-primary">
               {name("history.openPractice")}
               <ArrowUpRight size={16} />
