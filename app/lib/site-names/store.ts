@@ -5,6 +5,7 @@ import { getAccounts, refreshAccounts } from "../accounts/store";
 import { cloudEnabled, getSupabase } from "../supabase/client";
 import {
   MAX_NAME_LENGTH,
+  cloudNameKeys,
   mergeNameChanges,
   nameDefaults,
   resolveName,
@@ -39,7 +40,7 @@ export async function refreshCloudNames() {
       if (error) throw error;
       for (const row of data) {
         const key = row.key as NameKey;
-        if (!nameDefaults.has(key)) continue;
+        if (!cloudNameKeys.has(key)) continue;
         if (typeof row.value === "string") next[key] = row.value;
         if (typeof row.default_value === "string") defaults[key] = row.default_value;
       }
@@ -136,7 +137,7 @@ export async function saveSiteNames(changes: NameChanges) {
   const normalized: NameChanges = {};
   const values = readNames();
   for (const [key, value] of Object.entries(changes) as [NameKey, unknown][]) {
-    if (!nameDefaults.has(key)) throw new Error("Неизвестное название.");
+    if (!(cloudEnabled ? cloudNameKeys : nameDefaults).has(key)) throw new Error("Неизвестное название.");
     if (value !== null && (typeof value !== "string" || !value.trim())) {
       throw new Error(`${resolveName("admin.nameEmpty", values, cloudDefaults)}: ${resolveName(key, initial, cloudDefaults)}.`);
     }

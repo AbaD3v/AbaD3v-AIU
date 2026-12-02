@@ -11,12 +11,14 @@ import {
   type NameKey,
 } from "@/app/lib/site-names/registry";
 import { refreshCloudNames, saveSiteNames, useNameDefaults, useNamesLoadStatus, useNameValues } from "@/app/lib/site-names/store";
+import { cloudEnabled } from "@/app/lib/supabase/client";
 import layout from "@/app/admin/practice-content-editor.module.css";
 import styles from "./site-names-editor.module.css";
 
 const contentGroupIds = new Set(["modules", "module-filters", "tasks", "quizzes", "tables"]);
 const sections = [
-  { title: "Страницы и интерфейс", groups: nameGroups.filter(({ id }) => !contentGroupIds.has(id)) },
+  { title: "Страницы и интерфейс", groups: nameGroups.filter(({ id }) =>
+    !contentGroupIds.has(id) && (cloudEnabled || id !== "reference")) },
   { title: "Учебные материалы", groups: nameGroups.filter(({ id }) => contentGroupIds.has(id)) },
 ];
 
@@ -152,6 +154,7 @@ export default function SiteNamesEditor() {
             <div className={layout.fields}>
               {active.fields.map(({ key, original }) => {
                 const value = resolveName(key, draft, defaults);
+                const defaultText = defaults[key] ?? original;
                 const pending = key in changes;
                 const variables = variablesByKey.get(key) ?? [];
                 const id = inputId(key);
@@ -183,7 +186,7 @@ export default function SiteNamesEditor() {
                         <RotateCcw size={15} aria-hidden="true" />
                       </button>
                     </div>
-                    {original.length > 65 || original.includes("\n")
+                    {defaultText.length > 65 || defaultText.includes("\n") || key === "reference.orderSteps"
                       ? <textarea {...inputProps} rows={3} />
                       : <input {...inputProps} type="text" />}
                     {variables.length > 0 && (

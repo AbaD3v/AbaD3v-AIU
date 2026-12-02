@@ -179,18 +179,6 @@ export const staticNames = {
   "database.viewData": "Посмотреть данные",
   "database.relationship": "много → один",
 
-  "reference.eyebrow": "ОБЪЯСНЕНИЯ И ПРИМЕРЫ",
-  "reference.heading": "SQL под рукой.",
-  "reference.description": "Короткая теория, рабочие примеры и задания, в которых можно сразу попробовать.",
-  "reference.search": "Поиск в справочнике",
-  "reference.searchPlaceholder": "Например: JOIN, NULL или группировка",
-  "reference.dialect": "Диалект SQLite",
-  "reference.order": "ПОРЯДОК ЗАПИСИ ЗАПРОСА",
-  "reference.orderSteps": "SELECT\nFROM\nJOIN … ON\nWHERE\nGROUP BY\nHAVING\nORDER BY\nLIMIT",
-  "reference.orderExplanation": "Логически строки сначала формируются через FROM / JOIN, затем фильтруются и группируются. Сортировка и LIMIT применяются к итоговому результату.",
-  "reference.tryTask": "Попробовать на задаче",
-  "reference.empty": "Ничего не найдено",
-
   "profile.eyebrow": "ТВОЙ ПУТЬ В SQL",
   "profile.heading": "Каждый запрос — шаг вперёд.",
   "profile.practice": "К практике",
@@ -426,8 +414,24 @@ export const MAX_NAME_LENGTH = 2000;
 export const referenceCardFields = ["title", "tags", "theory", "example"] as const;
 export type ReferenceCardField = typeof referenceCardFields[number];
 
+const referencePageLabels = {
+  "reference.eyebrow": "Надзаголовок страницы",
+  "reference.heading": "Заголовок страницы",
+  "reference.description": "Описание страницы",
+  "reference.search": "Название поля поиска",
+  "reference.searchPlaceholder": "Подсказка в поле поиска",
+  "reference.dialect": "Подпись диалекта SQL",
+  "reference.order": "Заголовок блока порядка записи",
+  "reference.orderSteps": "Шаги записи запроса",
+  "reference.orderExplanation": "Пояснение к порядку записи",
+  "reference.tryTask": "Подпись ссылки на задание",
+  "reference.empty": "Заголовок пустого результата поиска",
+};
+type ReferencePageKey = keyof typeof referencePageLabels;
+
 export type NameKey =
   | keyof typeof staticNames
+  | ReferencePageKey
   | `module.${number}`
   | `module.short.${number}`
   | `module.subtitle.${number}`
@@ -453,9 +457,11 @@ export const nameGroups: NameGroup[] = [
   ...Object.entries(staticGroups).map(([id, title]) => ({
     id,
     title,
-    fields: Object.entries(staticNames)
-      .filter(([key]) => key.startsWith(id + "."))
-      .map(([key, original]) => ({ key: key as NameKey, original })),
+    fields: id === "reference"
+      ? Object.entries(referencePageLabels).map(([key, original]) => ({ key: key as ReferencePageKey, original }))
+      : Object.entries(staticNames)
+        .filter(([key]) => key.startsWith(id + "."))
+        .map(([key, original]) => ({ key: key as NameKey, original })),
   })),
   {
     id: "modules",
@@ -487,17 +493,17 @@ export const nameGroups: NameGroup[] = [
   },
 ];
 
-// Lesson materials and reference cards have dedicated editors and share the publication store.
 const allNameFields: NameField[] = [
-  ...nameGroups.flatMap(({ fields }) => fields),
+  ...nameGroups.filter(({ id }) => id !== "reference").flatMap(({ fields }) => fields),
   ...catalogModuleFields,
   ...lessonContentGroups.flatMap(({ fields }) => fields),
-  ...tasks.flatMap((task) => referenceCardFields.map((field) => ({
-    key: referenceCardKey(task.id, field),
-    original: field === "tags" ? task.tags.join(" / ") : task[field],
-  }))),
 ];
 export const nameDefaults = new Map(allNameFields.map(({ key, original }) => [key, original]));
+export const cloudNameKeys = new Set<NameKey>([
+  ...nameDefaults.keys(),
+  ...Object.keys(referencePageLabels) as ReferencePageKey[],
+  ...tasks.flatMap(({ id }) => referenceCardFields.map((field) => referenceCardKey(id, field))),
+]);
 
 export function resolveName(key: NameKey, values: NameValues, defaults?: NameValues) {
   const original = defaults?.[key] ?? nameDefaults.get(key) ?? "";

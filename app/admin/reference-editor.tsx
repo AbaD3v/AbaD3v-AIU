@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, Search } from "lucide-react";
-import { modules, tasks, taskHref } from "@/app/lib/sql/course";
-import { resolveReferenceCard } from "@/app/lib/sql/reference";
+import { modules, taskHref } from "@/app/lib/sql/course";
+import { resolveReferenceCard, resolveReferenceCards } from "@/app/lib/sql/reference";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { cloudEnabled } from "@/app/lib/supabase/client";
 import {
@@ -33,7 +33,7 @@ export default function ReferenceEditor() {
   const defaults = useNameDefaults();
   const database = useTrainingDatabase();
   const loadStatus = useNamesLoadStatus();
-  const [selectedId, select] = useState(tasks[0].id);
+  const [selectedId, select] = useState<string>();
   const [search, setSearch] = useState("");
   const [changes, setChanges] = useState<NameChanges>({});
   const [saving, setSaving] = useState(false);
@@ -42,19 +42,20 @@ export default function ReferenceEditor() {
   const [retryingDatabase, setRetryingDatabase] = useState(false);
   const locked = saving || loadStatus !== "ready" || database.status !== "ready";
   const draft = mergeNameChanges(stored, changes);
-  const cards = useMemo(() => tasks.map((task, index) => ({
+  const cards = useMemo(() => resolveReferenceCards(stored, database.config, defaults).map(({ task, number, card }) => ({
     task,
-    number: String(index + 1).padStart(2, "0"),
+    number: String(number).padStart(2, "0"),
     keys: referenceCardFields.map((field) => referenceCardKey(task.id, field)),
-    saved: resolveReferenceCard(task, stored, database.config, defaults),
+    saved: card,
   })), [stored, database.config, defaults]);
   const query = search.trim().toLocaleLowerCase("ru");
   const results = cards.filter(({ saved }) => matchesCard(saved, query));
   const active = results.find(({ task }) => task.id === selectedId) ?? results[0];
-  const card = active && resolveReferenceCard(active.task, draft, database.config, defaults);
+  const card = active && resolveReferenceCard(active.task.id, draft, database.config, defaults);
   const dirty = active?.keys.some((key) => key in changes);
-  const canRestore = active?.keys.some((key) =>
-    typeof changes[key] === "string" || (stored[key] !== undefined && changes[key] !== null));
+  const restorable = active?.keys.filter((key) => defaults[key] !== undefined && stored[key] !== undefined);
+  const canRestore = active?.keys.some((key) => typeof changes[key] === "string") ||
+    restorable?.some((key) => changes[key] !== null);
   const hasDrafts = Object.keys(changes).length > 0;
 
   useEffect(() => {
@@ -63,6 +64,10 @@ export default function ReferenceEditor() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasDrafts]);
+
+  if (!cloudEnabled) {
+    return <p className={layout.empty}>Для редактирования справочника подключите Supabase.</p>;
+  }
 
   function change(field: ReferenceCardField, text: string) {
     if (!active) return;
@@ -83,13 +88,13 @@ export default function ReferenceEditor() {
     setChanges((current) => {
       const next = { ...current };
       for (const key of active.keys) {
-        if (restoreDefaults && stored[key] !== undefined) next[key] = null;
+        if (restoreDefaults && restorable?.includes(key)) next[key] = null;
         else delete next[key];
       }
       return next;
     });
     setError("");
-    setNotice(restoreDefaults && active.keys.some((key) => stored[key] !== undefined)
+    setNotice(restoreDefaults && restorable?.length
       ? "Исходная карточка будет восстановлена после сохранения."
       : "Несохранённые изменения карточки отменены.");
   }
@@ -223,7 +228,7 @@ export default function ReferenceEditor() {
                   {card.example}
                 </pre>
                 <Link className="text-link" href={taskHref(active.task.id)}>
-                  {resolveName("reference.tryTask", stored, defaults)}
+                  {resolveName("reference.tryTask", stored, defaults) || resolveName("database.toTask", stored, defaults)}
                   <ArrowUpRight size={15} aria-hidden="true" />
                 </Link>
               </article>
@@ -232,10 +237,13 @@ export default function ReferenceEditor() {
         ) : (
           <div className={layout.empty}>
             <Search size={28} aria-hidden="true" />
-            <h2>Карточки не найдены</h2>
-            <button type="button" className="button button-secondary" onClick={() => setSearch("")}>
+            <h2>{cards.length ? "Карточки не найдены"
+              : loadStatus === "loading" ? "Загружаем карточки…"
+              : loadStatus === "error" ? "Справочник недоступен"
+              : "В Supabase пока нет опубликованных карточек"}</h2>
+            {cards.length > 0 && <button type="button" className="button button-secondary" onClick={() => setSearch("")}>
               Сбросить поиск
-            </button>
+            </button>}
           </div>
         )}
         <footer className={`${layout.footer} ${styles.footer}`}>
@@ -256,9 +264,8 @@ export default function ReferenceEditor() {
             <span role="status">
               {loadStatus === "loading" ? "Загружаем справочник…"
                 : database.status === "loading" || retryingDatabase ? "Загружаем учебную базу для примеров…"
-                : notice || (dirty ? "Есть несохранённые изменения." : cloudEnabled
-                  ? "Сохранённые карточки видны посетителям справочника."
-                  : "В деморежиме карточки сохраняются в этом браузере.")}
+                : notice || (dirty ? "Есть несохранённые изменения." : active
+                  ? "Сохранённые карточки видны посетителям справочника." : "")}
             </span>
             {active && (
               <div className={styles.actions}>

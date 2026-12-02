@@ -3,9 +3,10 @@ import { refreshCloudNames, useNameDefaults, useNamesLoadStatus, useNameValues, 
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, Search } from "lucide-react";
-import { tasks, taskHref } from "@/app/lib/sql/course";
-import { resolveReferenceCard } from "@/app/lib/sql/reference";
+import { taskHref } from "@/app/lib/sql/course";
+import { resolveReferenceCards } from "@/app/lib/sql/reference";
 import { useTrainingDatabase } from "@/app/lib/sql/training-database-store";
+import { cloudEnabled } from "@/app/lib/supabase/client";
 import { PageHeading } from "@/app/components/sql/ui";
 
 export default function ReferencePage() {
@@ -15,80 +16,83 @@ export default function ReferencePage() {
   const values = useNameValues();
   const defaults = useNameDefaults();
   const [search, setSearch] = useState("");
-  const cards = tasks.map((task, index) => ({
-    id: task.id,
-    number: index + 1,
-    ...resolveReferenceCard(task, values, config, defaults),
-  }));
-  const selected = cards.filter((card) =>
+  const cards = resolveReferenceCards(values, config, defaults);
+  const query = search.trim().toLocaleLowerCase("ru");
+  const selected = cards.filter(({ card }) =>
     `${card.tags} ${card.title} ${card.theory} ${card.example}`
       .toLocaleLowerCase("ru")
-      .includes(search.trim().toLocaleLowerCase("ru")),
+      .includes(query),
   );
+  const orderSteps = name("reference.orderSteps").split("\n").filter(Boolean);
+  const orderExplanation = name("reference.orderExplanation");
+  const unavailable = cloudEnabled && loadStatus === "ready" && !cards.length;
   return (
     <div className="page reference-page">
       <PageHeading
         eyebrow={name("reference.eyebrow")}
-        title={name("reference.heading")}
+        title={name("reference.heading") || name("nav.reference")}
         description={name("reference.description")}
       />
-      <div className="reference-toolbar">
+      {cards.length > 0 && <div className="reference-toolbar">
         <label className="search-input">
           <Search size={17} />
           <input
-            aria-label={name("reference.search")}
+            aria-label={name("reference.search") || "Поиск"}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={name("reference.searchPlaceholder")}
           />
         </label>
-        <span>
+        {name("reference.dialect") && <span>
           <BookOpen size={15} />
           {name("reference.dialect")}
-        </span>
-      </div>
-      <div className="query-order">
+        </span>}
+      </div>}
+      {(orderSteps.length > 0 || orderExplanation) && <div className="query-order">
         <span>{name("reference.order")}</span>
         <div>
-          {name("reference.orderSteps").split("\n").filter(Boolean).map((step, i) => (
+          {orderSteps.map((step, i) => (
             <span key={`${i}:${step}`}>
               {i > 0 && <i>→</i>}
               <code>{step}</code>
             </span>
           ))}
         </div>
-        <p>{name("reference.orderExplanation")}</p>
-      </div>
+        <p>{orderExplanation}</p>
+      </div>}
+      {!cloudEnabled && <p>Для просмотра справочника подключите Supabase.</p>}
       {loadStatus === "loading" && <p role="status">Загружаем справочник…</p>}
-      {loadStatus === "error" && <div role="alert">
-        <p>Не удалось загрузить обновления справочника. Показаны доступные материалы.</p>
+      {(loadStatus === "error" || unavailable) && <div role="alert">
+        <p>{unavailable ? "В Supabase пока нет опубликованных карточек."
+          : cards.length ? "Не удалось обновить справочник. Показана последняя загруженная версия."
+          : "Не удалось загрузить справочник."}</p>
         <button type="button" className="button button-secondary" onClick={() => void refreshCloudNames()}>
           Повторить загрузку справочника
         </button>
       </div>}
       <div className="reference-grid">
-        {selected.map((card) => (
-          <article className="reference-card" key={card.id}>
+        {selected.map(({ task, number, card }) => (
+          <article className="reference-card" key={task.id}>
             <div>
               <span className="reference-number">
-                {String(card.number).padStart(2, "0")}
+                {String(number).padStart(2, "0")}
               </span>
               <span className="reference-tags">{card.tags}</span>
             </div>
             <h2>{card.title}</h2>
             <p style={{ whiteSpace: "pre-wrap" }}>{card.theory}</p>
             <pre className="code-snippet">{card.example}</pre>
-            <Link className="text-link" href={taskHref(card.id)}>
-              {name("reference.tryTask")}
+            <Link className="text-link" href={taskHref(task.id)}>
+              {name("reference.tryTask") || name("database.toTask")}
               <ArrowUpRight size={15} />
             </Link>
           </article>
         ))}
       </div>
-      {!selected.length && (
+      {cards.length > 0 && !selected.length && (
         <div className="empty-state">
           <Search size={28} />
-          <h3>{name("reference.empty")}</h3>
+          <h3>{name("reference.empty") || "Ничего не найдено"}</h3>
           <p>Попробуйте название SQL-команды или другую формулировку.</p>
           <button
             className="button button-secondary"

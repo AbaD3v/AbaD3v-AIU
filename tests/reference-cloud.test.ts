@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
 import { referenceCardFields, referenceCardKey, resolveName } from "../app/lib/site-names/registry";
-import { tasks } from "../app/lib/sql/course";
 import { resolveReferenceCard } from "../app/lib/sql/reference";
 
 test("cloud reference batches reload public content, preserve cache on failure and round-trip reset", async (context) => {
@@ -27,9 +26,17 @@ test("cloud reference batches reload public content, preserve cache on failure a
   const remote = new Map<string, string | null>();
   const publishedExample = "SELECT name FROM products LIMIT 2;";
   const example = referenceCardKey("first-query", "example");
+  const title = referenceCardKey("first-query", "title");
+  const defaults = new Map([
+    [title, "Заголовок из Supabase"],
+    [referenceCardKey("first-query", "tags"), "SELECT / FROM"],
+    [referenceCardKey("first-query", "theory"), "Объяснение из Supabase"],
+    [example, publishedExample],
+    ["reference.orderSteps", "SELECT\nFROM"],
+  ]);
   // Older keys still occupy rows in the public query, before the reference cards.
   for (let index = 0; index < 500; index++) remote.set(`legacy.${index}`, "Старое название");
-  remote.set(example, null);
+  for (const key of defaults.keys()) remote.set(key, null);
   let writes = 0;
   let lastBatch: { key: string; value: string | null }[] = [];
   const userId = "12345678-1234-1234-1234-123456789abc";
@@ -44,7 +51,7 @@ test("cloud reference batches reload public content, preserve cache on failure a
               if (failRead && from > 0) return { data: null, error: new Error("offline") };
               const rows = [...remote].sort(([a], [b]) => a.localeCompare(b)).slice(from, to + 1);
               return { data: rows.map(([key, value]) => ({
-                key, value, default_value: key === example ? publishedExample : null,
+                key, value, default_value: defaults.get(key) ?? null,
               })), error: null };
             },
           };
@@ -65,14 +72,14 @@ test("cloud reference batches reload public content, preserve cache on failure a
     };
     return query;
   }) as unknown as typeof client.from;
-  const title = referenceCardKey("first-query", "title");
   try {
     await refreshAccounts();
     await refreshCloudNames();
     assert.equal(useNamesLoadStatus(), "ready");
     assert.equal(useNameDefaults()[example], publishedExample);
-    assert.equal(resolveReferenceCard(tasks[0], useNameValues(), { names: { products: "goods" }, rows: {} },
-      useNameDefaults()).example, 'SELECT name FROM "goods" LIMIT 2;');
+    assert.equal(resolveReferenceCard("first-query", useNameValues(), { names: { products: "goods" }, rows: {} },
+      useNameDefaults())?.example, 'SELECT name FROM "goods" LIMIT 2;');
+    assert.equal(resolveName("reference.orderSteps", useNameValues(), useNameDefaults()), "SELECT\nFROM");
     const changes = Object.fromEntries(referenceCardFields.map((field) => [referenceCardKey("first-query", field), `Правка ${field}\nSQL` ]));
     await saveSiteNames(changes);
     assert.equal(writes, 1, "all four card fields use a single database batch");
