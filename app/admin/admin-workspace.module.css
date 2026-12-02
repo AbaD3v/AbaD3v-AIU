@@ -216,26 +216,6 @@
   color: var(--muted);
 }
 
-.studentFilters,
-.studentActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.studentTable {
-  position: relative;
-}
-
-.studentFilters select {
-  min-height: 40px;
-  max-width: 100%;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
 @media (max-width: 780px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);

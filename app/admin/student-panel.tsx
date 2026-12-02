@@ -1,8 +1,10 @@
 import { useSiteNames } from "@/app/lib/site-names/store";
 import { useEffect, useState } from "react";
-import { Download, Search } from "lucide-react";
+import { Download } from "lucide-react";
 import { downloadText, Modal } from "@/app/components/sql/ui";
-import StudentProgress from "./student-progress";
+import StudentFilters, { defaultStudentFilters } from "./student-filters";
+import StudentProgress, { type StudentProgressLoadStatus } from "./student-progress";
+import { getStudentScopeProgress, getStudentScopeTasks } from "./student-progress-scope";
 import { serializeStudentCsv } from "./student-csv";
 import {
   setStudentBlocked,
@@ -12,9 +14,7 @@ import { tasks } from "@/app/lib/sql/course";
 import { getStats, STORAGE_KEY } from "@/app/lib/sql/progress";
 import { clearAdminStudies, readStudentStudy, refreshAdminStudies } from "@/app/lib/sql/store";
 import { cloudEnabled } from "@/app/lib/supabase/client";
-import styles from "./admin-workspace.module.css";
-
-type AccessFilter = "all" | "open" | "blocked";
+import styles from "./student-panel.module.css";
 
 export default function StudentPanel({
   adminId,
@@ -26,15 +26,14 @@ export default function StudentPanel({
   showEmpty: boolean;
 }) {
   const name = useSiteNames();
-  const [search, setSearch] = useState("");
-  const [access, setAccess] = useState<AccessFilter>("all");
+  const [filters, setFilters] = useState(defaultStudentFilters);
   const [progressId, setProgressId] = useState<string | null>(null);
   const [target, setTarget] = useState<Account | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [exportError, setExportError] = useState("");
   const [, refreshProgress] = useState(0);
-  const [progressStatus, setProgressStatus] = useState<"loading" | "ready" | "error">(
+  const [progressStatus, setProgressStatus] = useState<StudentProgressLoadStatus>(
     cloudEnabled ? "loading" : "ready",
   );
   const [reload, setReload] = useState(0);
@@ -68,18 +67,31 @@ export default function StudentPanel({
     return () => window.removeEventListener("storage", onStorage);
   }, [adminId, reload]);
 
+  const { access, progress, search, topic } = filters;
   const query = search.trim().toLocaleLowerCase("ru");
-  const rows = students.filter((student) =>
+  const scope = getStudentScopeTasks(filters);
+  const hasScopeTasks = scope.length > 0;
+  const progressFilterUnavailable = progress !== "all" && progressStatus !== "ready" && hasScopeTasks;
+  const candidates = hasScopeTasks && !progressFilterUnavailable ? students.filter((student) =>
     (access === "all" || student.blocked === (access === "blocked")) &&
     `${student.name} ${student.login}`.toLocaleLowerCase("ru").includes(query),
-  ).map((student) => {
-    const study = progressStatus === "ready" ? readStudentStudy(student.id) : null;
-    return { student, stats: study ? getStats(study) : null };
+  ).map((student) => ({
+    student,
+    study: progressStatus === "ready" ? readStudentStudy(student.id) : null,
+  })) : [];
+  const hasUnavailableStudies = progress !== "all" && candidates.some(({ study }) => study === null);
+  const rows = candidates.flatMap(({ student, study }) => {
+    const scopedProgress = study && (progress !== "all" || topic)
+      ? getStudentScopeProgress(study, scope)
+      : null;
+    if (progress !== "all" && scopedProgress?.status !== progress) return [];
+    return [{ student, stats: study ? getStats(study) : null, scopedProgress }];
   });
   const selectedStudent = students.find((student) => student.id === progressId);
   const accessTarget = students.find((student) => student.id === target?.id);
   const progressPlaceholder = progressStatus === "loading" ? "Загрузка…" : "Данные недоступны";
   const retryProgress = () => setReload((version) => version + 1);
+  const showResultCount = !progressFilterUnavailable && (showEmpty || students.length > 0);
   const canExport = progressStatus === "ready" && rows.length > 0 && rows.every(({ stats }) => stats !== null);
 
   function exportStudents() {
@@ -123,31 +135,20 @@ export default function StudentPanel({
   return (
     <>
       <section
-        className="account-card admin-students"
+        className={`account-card admin-students ${styles.panel}`}
         aria-labelledby="student-list-title"
       >
-        <div className="admin-list-heading">
-          <h2 id="student-list-title">{name("admin.studentList")}</h2>
-          <div className={styles.studentFilters}>
-            <label className="search-input">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label={name("admin.search")}
-                placeholder={name("admin.searchPlaceholder")}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-            <select
-              aria-label={name("admin.access")}
-              value={access}
-              onChange={(event) => setAccess(event.target.value as AccessFilter)}
-            >
-              <option value="all">{name("admin.allAccess")}</option>
-              <option value="open">{name("admin.accessOpen")}</option>
-              <option value="blocked">{name("admin.accessSuspended")}</option>
-            </select>
+        <h2 id="student-list-title">{name("admin.studentList")}</h2>
+        <StudentFilters filters={filters} onChange={setFilters} />
+        <div className={styles.toolbar}>
+          <p className={styles.resultCount} role="status">
+            Найдено студентов <strong>{showResultCount ? rows.length : "—"}</strong>
+          </p>
+          <div className={styles.toolbarActions}>
+            <button type="button" className="button button-secondary"
+              onClick={() => setFilters(defaultStudentFilters)}>
+              Сбросить фильтры
+            </button>
             <button type="button" className="button button-secondary"
               disabled={!canExport} onClick={exportStudents}>
               <Download size={16} aria-hidden="true" /> Скачать CSV
@@ -160,10 +161,15 @@ export default function StudentPanel({
             {notice}
           </p>
         )}
-        {progressStatus === "error" && (
+        {progressStatus === "loading" && (
+          <p className={styles.listNotice} role="status">Загружаем прогресс студентов…</p>
+        )}
+        {(progressStatus === "error" || hasUnavailableStudies) && (
           <div className={styles.listNotice} role="alert">
-            Не удалось загрузить прогресс студентов.
-            <button className="button button-secondary" onClick={retryProgress}>
+            {progressStatus === "error"
+              ? "Не удалось загрузить прогресс студентов."
+              : "Прогресс части студентов недоступен."}
+            <button type="button" className="button button-secondary" onClick={retryProgress}>
               {name("admin.retryStudents")}
             </button>
           </div>
@@ -186,7 +192,7 @@ export default function StudentPanel({
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ student, stats }) => {
+                {rows.map(({ student, stats, scopedProgress }) => {
                   return (
                     <tr key={student.id}>
                       <td>
@@ -197,6 +203,11 @@ export default function StudentPanel({
                         {stats
                           ? `${stats.completed} из ${tasks.length}`
                           : progressPlaceholder}
+                        {topic && scopedProgress && (
+                          <span className={styles.topicProgress}>
+                            {topic} · {scopedProgress.solved} из {scope.length}
+                          </span>
+                        )}
                       </td>
                       <td>{stats?.independent ?? progressPlaceholder}</td>
                       <td>
@@ -239,10 +250,9 @@ export default function StudentPanel({
               </tbody>
             </table>
           </div>
-        ) : (students.length > 0 || showEmpty) && (
+        ) : showResultCount && !hasUnavailableStudies && (
           <p className="account-help admin-empty">
-            {students.length
-              ? "Студенты не найдены."
+            {students.length ? (hasScopeTasks ? "Студенты не найдены." : "По выбранным фильтрам нет заданий.")
               : cloudEnabled ? "Здесь появятся студенты после регистрации и подтверждения почты."
                 : "Здесь появятся студенты после регистрации в этом браузере."}
           </p>

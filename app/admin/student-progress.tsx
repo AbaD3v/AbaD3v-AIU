@@ -4,11 +4,14 @@ import { useSiteNames } from "@/app/lib/site-names/store";
 import { modules, tasks } from "@/app/lib/sql/course";
 import { getStats, isTaskStarted } from "@/app/lib/sql/progress";
 import { readStudentStudy } from "@/app/lib/sql/store";
+import { countSolvedTasks } from "./student-progress-scope";
 import styles from "./student-progress.module.css";
+
+export type StudentProgressLoadStatus = "loading" | "ready" | "error";
 
 export default function StudentProgress({ student, status, retry, onClose }: {
   student: Account;
-  status: "loading" | "ready" | "error";
+  status: StudentProgressLoadStatus;
   retry: () => void;
   onClose: () => void;
 }) {
@@ -26,7 +29,7 @@ export default function StudentProgress({ student, status, retry, onClose }: {
           </p>
           {modules.map((module) => {
             const lessons = tasks.filter((task) => task.module === module.id);
-            const completed = lessons.filter((task) => study.progress[task.id]?.solvedAt).length;
+            const completed = countSolvedTasks(study, lessons);
             return (
               <section className={styles.module} key={module.id}>
                 <h3>{name(`module.${module.id}`)} <small>{completed} из {lessons.length}</small></h3>
@@ -44,7 +47,9 @@ export default function StudentProgress({ student, status, retry, onClose }: {
         </>
       ) : (
         <>
-          <p role="status">{status === "loading" ? "Загружаем прогресс…" : "Данные недоступны"}</p>
+          <p role={status === "error" ? "alert" : "status"}>
+            {status === "loading" ? "Загружаем прогресс…" : "Данные недоступны"}
+          </p>
           {status === "error" && (
             <button className="button button-secondary" onClick={retry}>
               {name("admin.retryStudents")}
