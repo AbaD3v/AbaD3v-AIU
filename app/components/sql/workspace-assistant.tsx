@@ -6,6 +6,7 @@ import { MessageCircle, Send } from "lucide-react";
 import { practiceAccountHref } from "@/app/lib/accounts/registration";
 import { taskHref } from "@/app/lib/sql/course";
 import { useSqlAssistantThread, type SqlAssistantRequest, type SqlAssistantTurn } from "@/app/lib/sql/assistant";
+import { AssistantAnswer } from "./assistant-response";
 import styles from "./workspace-assistant.module.css";
 
 type ExplainContext = Extract<SqlAssistantRequest, { mode: "explain-error" }>["context"];
@@ -149,7 +150,7 @@ function ConversationTurn({ turn, pending, onRetry }: {
               Повторить запрос
             </button>
           </>
-        ) : <p>{text}</p>}
+        ) : <AssistantAnswer text={text} />}
         {request.context.sql.trim() && (
           <details className={styles.source}>
             <summary>{isQuestion ? "SQL на момент вопроса" : "SQL из неудачной попытки"}</summary>

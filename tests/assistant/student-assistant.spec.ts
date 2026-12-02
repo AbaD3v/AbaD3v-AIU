@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { emptyProgress, emptyStudy } from "../../app/lib/sql/progress";
 
+test.use({ viewport: { width: 1440, height: 900 } });
+
 const api = "http://127.0.0.1:54321";
 const assistantUrl = `${api}/functions/v1/sql-assistant`;
 const studentId = "a84ba409-9052-4675-81b9-e34508cdbccb";
@@ -69,10 +71,70 @@ async function captureRequest(page: Page, send: () => Promise<void>) {
 const clickRequest = (page: Page, button: Locator) => captureRequest(page, () => button.click());
 const reply = (route: Route, text: string) => route.fulfill({ json: { data: { text } } });
 const assistantPanel = (page: Page) => page.getByRole("complementary", { name: "Помощник по SQL" });
+const assistantDialog = (page: Page) => page.getByRole("dialog", { name: "Помощник по SQL" });
+const chatToggle = (page: Page) => page.getByRole("button", { name: "ИИ-помощник" });
 const chatLog = (panel: Locator) => panel.getByRole("log", { name: "Переписка с помощником" });
-const chatTurns = (panel: Locator) => chatLog(panel).locator("ol > li");
+const chatTurns = (panel: Locator) => chatLog(panel).locator(":scope > ol > li");
 
-test("разбор учитывает проверенный SQL и опубликованную схему, вопрос — текущий черновик", async ({ page }) => {
+const sqlExample = [
+  "SELECT",
+  '  title AS "' + "подробное_название_товара_".repeat(12) + '",',
+  "  price",
+  "FROM goods",
+  "WHERE price > 100;",
+].join("\n");
+const fence = "\x60".repeat(3);
+const formattedAnswer = [
+  "**Проверьте условие.** Добавьте WHERE после \x60FROM goods\x60.",
+  "",
+  "Сравните результат с примером ниже. <em>Обычный текст</em>",
+  "",
+  "- Выберите нужные столбцы.",
+  "- Проверьте граничное значение.",
+  "",
+  "1. Выполните запрос.",
+  "2. Сравните число строк.",
+  "",
+  fence + "sql",
+  sqlExample,
+  fence,
+  "",
+  "Если результат отличается, изучите каждое условие отдельно и сравните число строк.",
+  "",
+  "Длинное имя поля " + "идентификатор".repeat(16),
+  "",
+  "Сначала проверьте одну строку, которая попадает ровно на границу условия.",
+].join("\n");
+
+async function checkFormattedAnswer(parent: Locator) {
+  const answer = parent.getByRole("region", { name: "Ответ помощника" });
+  await expect(answer.locator("p").filter({ hasText: "Сравните результат" })).toContainText("<em>Обычный текст</em>");
+  await expect(answer.locator("em")).toHaveCount(0);
+  await expect(answer.locator("strong")).toHaveText("Проверьте условие.");
+  await expect(answer.locator("p code")).toHaveText(["WHERE", "FROM goods"]);
+  await expect(answer.locator("ul > li")).toHaveCount(2);
+  await expect(answer.locator("ol > li")).toHaveCount(2);
+  await expect(answer.getByRole("region", { name: "SQL-пример" }).locator("code")).toHaveJSProperty("textContent", sqlExample);
+  return answer;
+}
+
+async function checkCodeScroll(answer: Locator) {
+  const code = answer.getByRole("region", { name: "SQL-пример" });
+  const overflow = await code.evaluate((element) => {
+    element.scrollLeft = 80;
+    return element.scrollLeft > 0 && element.scrollWidth > element.clientWidth;
+  });
+  expect(overflow).toBe(true);
+}
+
+async function checkCopy(page: Page, answer: Locator) {
+  await answer.getByRole("button", { name: "Копировать", exact: true }).click();
+  await expect(answer.getByRole("button", { name: "Скопировано", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sqlExample);
+}
+
+test("разбор учитывает проверенный SQL и схему, вопрос — черновик, повтор показывает форматированный ответ", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const syntax = "SELECT FROM goods;";
   await mockCourse(page);
   await page.route(assistantUrl, (route) => {
@@ -134,16 +196,21 @@ test("разбор учитывает проверенный SQL и опубли
   expect(await clickRequest(page, retry)).toEqual(asked);
   await expect(last.getByRole("alert")).toContainText("ответ");
   await expect(last.getByText("Неверный формат")).toHaveCount(0);
+  await page.route(assistantUrl, (route) => reply(route, formattedAnswer), { times: 1 });
   expect(await clickRequest(page, retry)).toEqual(asked);
-  await expect(last.getByText("Укажите названия и цены.")).toBeVisible();
+  const answer = await checkFormattedAnswer(last);
+
   await expect(turns).toHaveCount(3);
   await expect(last.getByText(question, { exact: true })).toHaveCount(1);
-  await page.setViewportSize({ width: 390, height: 844 });
+
+  const lastParagraph = answer.getByText("Сначала проверьте одну строку", { exact: false });
+  await lastParagraph.scrollIntoViewIfNeeded();
+  await expect(lastParagraph).toBeInViewport();
+  await checkCopy(page, answer);
   await last.getByText("SQL на момент вопроса", { exact: true }).click();
-  await expect(last.locator("pre")).toHaveText(current);
-  await expect(first.locator("pre")).toHaveText(syntax);
+  await expect(last.locator("details pre")).toHaveText(current);
+  await expect(first.locator("details pre")).toHaveText(syntax);
   await expect(panel.getByRole("textbox", { name: "Задать вопрос" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test("ответ, пришедший после перехода, относится к исходному заданию", async ({ page }) => {
@@ -289,13 +356,18 @@ test("прерванный перезагрузкой запрос повтор�
   await expect(turns).toHaveCount(1);
 });
 
-test("разбор теста отправляет только ошибки завершённой попытки", async ({ page }) => {
+test("разбор теста отправляет только ошибки и показывает форматированный ответ после повтора", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 390, height: 844 });
   await mockCourse(page);
-  const hints = ["ORDER BY сортирует строки.", "Для NULL нужен IS NULL."];
+  const bareSql = "WITH catalog AS (\n  SELECT title FROM goods\n)\nSELECT title\nFROM catalog;";
   await page.route(assistantUrl, (route) => {
     const { mistakes } = route.request().postDataJSON().context;
-    return reply(route, hints[questions.findIndex(({ prompt }) => prompt === mistakes[0].question)]);
+    return reply(route, mistakes[0].question === questions[0].prompt
+      ? formattedAnswer
+      : "Для NULL нужен IS NULL.\n\n" + bareSql);
   });
+  await page.route(assistantUrl, (route) => route.fulfill({ status: 503, json: { error: "offline" } }), { times: 1 });
   await page.goto(`/quiz/?task=${taskId}`);
   const review = page.getByRole("button", { name: "Разобрать ошибки с ИИ" });
   await expect(review).toHaveCount(0);
@@ -309,15 +381,27 @@ test("разбор теста отправляет только ошибки з�
     expect(body).toEqual({ mode: "review-quiz", context: { taskId, mistakes: [
       { question: failed.prompt, given: failed.options[1], correct: failed.options[0] },
     ] } });
-    await expect(page.getByText(hints[mistake], { exact: true })).toBeVisible();
     const assistant = page.getByRole("region", { name: "Разбор ошибок с ИИ" });
+    if (mistake === 0) {
+      await expect(assistant.getByRole("alert")).toBeVisible();
+      const retry = assistant.getByRole("button", { name: "Повторить запрос" });
+      expect(await clickRequest(page, retry)).toEqual(body);
+      const answer = await checkFormattedAnswer(assistant);
+      await checkCodeScroll(answer);
+      await checkCopy(page, answer);
+    } else {
+      const answer = assistant.getByRole("region", { name: "Ответ помощника" });
+      await expect(answer.getByText("Для NULL нужен IS NULL.", { exact: true })).toBeVisible();
+      await expect(answer.getByRole("region", { name: "SQL-пример" })).toHaveJSProperty("textContent", bareSql);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await expect(assistant.getByRole("heading", { name: "Короткое упражнение" })).toBeVisible();
     await expect(assistant).toContainText(failed.prompt);
     if (mistake === 0) await page.getByRole("button", { name: "Новая попытка" }).click();
   }
 });
 
-test("гость видит приглашение войти, панель располагается рядом или под редактором", async ({ page }) => {
+test("гость открывает помощник на телефоне и видит приглашение войти", async ({ page }) => {
   await mockCourse(page, false);
   let calls = 0;
   await page.route(assistantUrl, (route) => { calls++; return route.abort(); });
@@ -327,13 +411,15 @@ test("гость видит приглашение войти, панель ра
   await expect(panel.getByRole("link", { name: "Войти" })).toBeVisible();
   const editor = page.getByTestId("sql-editor");
   await expect(editor).toBeVisible();
-  const card = page.locator(".editor-card");
-  const desktop = (await card.boundingBox())!;
-  expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(desktop.x + desktop.width - 1);
   await page.setViewportSize({ width: 390, height: 844 });
-  const mobile = (await card.boundingBox())!;
-  expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(mobile.y + mobile.height - 1);
+  const toggle = chatToggle(page);
+  const dialog = assistantDialog(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(dialog.getByRole("link", { name: "Войти" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await dialog.getByRole("button", { name: "Закрыть помощник" }).click();
+  await expect(dialog).toBeHidden();
 
   await editor.click();
   await editor.press("ControlOrMeta+a");
@@ -348,3 +434,80 @@ test("гость видит приглашение войти, панель ра
   await expect(page.getByRole("button", { name: "Разобрать ошибки с ИИ" })).toHaveCount(0);
   expect(calls).toBe(0);
 });
+
+for (const width of [390, 1024, 1440]) {
+  test("открытие, прокрутка и закрытие чата при " + width + " px", async ({ page, context }) => {
+    const wide = width === 1440;
+    await page.setViewportSize({ width, height: 900 });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await mockCourse(page);
+    await page.route(assistantUrl, (route) => {
+      const { question } = route.request().postDataJSON().context;
+      return reply(route, "Ответ на " + question + "\n\n" + formattedAnswer);
+    });
+
+    await page.goto(taskPath);
+    const toggle = chatToggle(page);
+    const dialog = assistantDialog(page);
+    const close = dialog.getByRole("button", { name: "Закрыть помощник" });
+    const field = dialog.getByRole("textbox", { name: "Задать вопрос" });
+    const log = chatLog(dialog);
+    const turns = chatTurns(dialog);
+    await expect(page.getByText("Выведите title из goods по условию преподавателя.", { exact: true })).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", wide ? "true" : "false");
+    if (wide) {
+      await close.click();
+      await expect(dialog).toBeHidden();
+      await expect(toggle).toBeFocused();
+    }
+    await toggle.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("data-docked", String(wide));
+    await field.scrollIntoViewIfNeeded();
+    await expect(field).toBeInViewport();
+    await expect(field).toBeEditable();
+
+    for (let index = 1; index <= 3; index++) {
+      const question = "Вопрос " + index;
+      await field.fill(question);
+      await clickRequest(page, dialog.getByRole("button", { name: "Отправить" }));
+      await expect(turns.nth(index - 1).getByText("Ответ на " + question, { exact: true })).toBeVisible();
+    }
+    await expect(turns).toHaveCount(3);
+    const distanceFromEnd = () => log.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
+    await log.press("Home");
+    await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBeLessThanOrEqual(4);
+    await log.press("End");
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
+    const answer = turns.last().getByRole("region", { name: "Ответ помощника" });
+    await checkCodeScroll(answer);
+    await checkCopy(page, answer);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    async function checkEditor() {
+      const editor = page.getByTestId("sql-editor");
+      await editor.click();
+      await editor.press("ControlOrMeta+a");
+      await page.keyboard.insertText("SELECT title, price FROM goods;");
+      await page.getByRole("button", { name: "Проверить решение" }).click();
+      await expect(page.getByRole("heading", { name: "Отлично, решение работает!" })).toBeVisible();
+    }
+    if (wide) {
+      const card = (await page.locator(".editor-card").boundingBox())!;
+      const dock = (await dialog.boundingBox())!;
+      expect(card.x + card.width).toBeLessThanOrEqual(dock.x + 1);
+      await checkEditor();
+    }
+    await field.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeFocused();
+    if (!wide) await checkEditor();
+    await toggle.click();
+    await expect(dialog).toBeVisible();
+    await expect(turns).toHaveCount(3);
+    await close.click();
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+}
