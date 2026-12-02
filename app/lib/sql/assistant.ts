@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { getAccounts, subscribeAccounts, useAccounts } from "../accounts/store";
 import { cloudEnabled, getSupabase } from "../supabase/client";
 
@@ -15,6 +15,8 @@ export type SqlAssistantRequest =
   | { mode: "explain-error"; context: SqlContext & { feedback: string } }
   | { mode: "ask"; context: SqlContext & { question: string } }
   | { mode: "review-quiz"; context: { taskId: string; mistakes: { question: string; given: string; correct: string }[] } };
+
+type SuggestQuestionRequest = { mode: "suggest-question"; context: SqlContext & { feedback?: string } };
 
 export type WorkspaceAssistantRequest = Exclude<SqlAssistantRequest, { mode: "review-quiz" }>;
 
@@ -31,7 +33,7 @@ const unavailableReply = "Не удалось получить ответ пом
 const interruptedReply = "Запрос прерван. Повторите его, чтобы получить ответ.";
 const replyTimeout = 60_000;
 
-async function requestReply(request: SqlAssistantRequest, signal: AbortSignal, accountId?: string) {
+async function invokeSqlAssistant(request: SqlAssistantRequest | SuggestQuestionRequest, signal: AbortSignal, accountId?: string) {
   if (!cloudEnabled) throw new Error("В локальном деморежиме ИИ-помощник недоступен.");
   const client = getSupabase();
   let headers: Record<string, string> | undefined;
@@ -42,7 +44,7 @@ async function requestReply(request: SqlAssistantRequest, signal: AbortSignal, a
     if (error || session?.user.id !== accountId) throw new Error(sessionExpired);
     headers = { Authorization: `Bearer ${session.access_token}` };
   }
-  const { data, error, response } = await client.functions.invoke<{ data?: { text?: unknown } }>("sql-assistant", {
+  const { data, error, response } = await client.functions.invoke<{ data?: { text?: unknown; question?: unknown } }>("sql-assistant", {
     body: request, signal, ...(headers ? { headers } : {}),
   });
   if (error) {
@@ -50,9 +52,62 @@ async function requestReply(request: SqlAssistantRequest, signal: AbortSignal, a
     if (response?.status === 429) throw new Error("Слишком много запросов. Немного подождите и попробуйте ещё раз.");
     throw new Error("Не удалось получить ответ помощника. Проверьте подключение и повторите запрос.");
   }
-  const text = data?.data?.text;
+  return data?.data;
+}
+
+async function requestReply(request: SqlAssistantRequest, signal: AbortSignal, accountId?: string) {
+  const text = (await invokeSqlAssistant(request, signal, accountId))?.text;
   if (typeof text !== "string" || !text.trim()) throw new Error("Помощник вернул пустой или нечитаемый ответ.");
   return text.trim();
+}
+
+const suggestedQuestions = new Map<string, string>();
+const maxSuggestedQuestions = 32;
+const suggestionDelay = 650;
+
+export function useSuggestedSqlQuestion(
+  { taskId, taskText, schema, sql }: SqlContext,
+  feedback: string | undefined,
+  accountId: string | undefined,
+  enabled: boolean,
+) {
+  const context = useMemo(() => ({ taskId, taskText, schema, sql, ...(feedback ? { feedback } : {}) }),
+    [taskId, taskText, schema, sql, feedback]);
+  const key = useMemo(() => JSON.stringify([accountId, context]), [accountId, context]);
+  const [suggestion, setSuggestion] = useState<{ key: string; question: string }>();
+
+  useEffect(() => {
+    if (!enabled || !accountId || !cloudEnabled) return;
+    const controller = new AbortController();
+    const cached = suggestedQuestions.get(key);
+    const debounce = setTimeout(async () => {
+      if (cached) {
+        setSuggestion({ key, question: cached });
+        return;
+      }
+      const timeout = setTimeout(() => controller.abort(), replyTimeout);
+      try {
+        const result = await invokeSqlAssistant({ mode: "suggest-question", context }, controller.signal, accountId);
+        const question = typeof result?.question === "string" ? result.question.trim() : "";
+        if (controller.signal.aborted || !question || question.length > 160) return;
+        if (suggestedQuestions.size >= maxSuggestedQuestions) {
+          suggestedQuestions.delete(suggestedQuestions.keys().next().value!);
+        }
+        suggestedQuestions.set(key, question);
+        setSuggestion({ key, question });
+      } catch {
+        // A suggestion is optional. The composer handles its own requests and errors.
+      } finally {
+        clearTimeout(timeout);
+      }
+    }, cached ? 0 : suggestionDelay);
+    return () => {
+      clearTimeout(debounce);
+      controller.abort();
+    };
+  }, [accountId, context, enabled, key]);
+
+  return enabled && suggestion?.key === key ? suggestion.question : undefined;
 }
 
 class AssistantSession {
@@ -245,5 +300,5 @@ export function useSqlAssistantThread(taskId: string) {
     return existing;
   }, [accountId, scopeKey, taskId]);
   const turns = useSyncExternalStore(thread.subscribe, thread.getSnapshot, serverThreadSnapshot);
-  return { scopeKey, turns, pending: turns.some((turn) => turn.status === "loading"), send: thread.send, retry: thread.retry };
+  return { accountId, scopeKey, turns, pending: turns.some((turn) => turn.status === "loading"), send: thread.send, retry: thread.retry };
 }
