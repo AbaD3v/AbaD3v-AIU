@@ -1,6 +1,7 @@
 "use client";
 import { difficultyNames, checkNames } from "@/app/lib/site-names/registry";
-import { useSiteNames } from "@/app/lib/site-names/store";
+import { refreshCloudNames, useNamesLoadStatus, useSiteNames } from "@/app/lib/site-names/store";
+import { useAccounts } from "@/app/lib/accounts/store";
 import { lessonFieldKey } from "@/app/lib/site-names/practice-lesson";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -53,6 +54,8 @@ import { useQuizQuestions } from "@/app/lib/sql/quiz";
 import { formatCheckFeedback } from "@/app/lib/sql/check-feedback";
 import quizEntryStyles from "./workspace-quiz-entry.module.css";
 import contentStyles from "./workspace-content.module.css";
+import WorkspaceAssistant, { type FailedSqlAttempt } from "./workspace-assistant";
+import assistantStyles from "./workspace-assistant.module.css";
 
 function EditorLoading() {
   const name = useSiteNames();
@@ -71,6 +74,8 @@ const Editor = dynamic(() => import("./editor"), {
 
 export default function Workspace({ taskId }: { taskId: string }) {
   const name = useSiteNames();
+  const namesStatus = useNamesLoadStatus();
+  const accounts = useAccounts();
   const quizQuestions = useQuizQuestions(taskId);
   const { config, status: databaseStatus } = useTrainingDatabase();
   const originalTask = getTask(taskId)!;
@@ -99,6 +104,13 @@ export default function Workspace({ taskId }: { taskId: string }) {
   const storedDraft = state.drafts[taskId];
   const code = storedDraft === undefined || storedDraft === originalTask.starter
     ? starter : storedDraft;
+  const sqlContext = {
+    taskId,
+    taskText: `${task.description}\n\n${task.requirement}`,
+    schema: sqlSchema,
+    sql: code,
+  };
+  const [failedAttempt, setFailedAttempt] = useState<FailedSqlAttempt | null>(null);
   const [leftTab, setLeftTab] = useState<"task" | "hints" | "theory">("task");
   const [bottomTab, setBottomTab] = useState<"result" | "check" | "history">(
     "result",
@@ -160,7 +172,15 @@ export default function Workspace({ taskId }: { taskId: string }) {
     if (busyRef.current || !ready || databaseStatus !== "ready" || !code.trim()) return;
     const currentRequest = ++requestId.current;
     const scope = getStudyScope();
+    function recordFailure(feedback: string) {
+      setFailedAttempt({
+        accountId: accounts.active?.id,
+        hasPublishedText: namesStatus === "ready",
+        context: { ...sqlContext, feedback },
+      });
+    }
     busyRef.current = true;
+    setFailedAttempt(null);
     setBusy(action);
     setError("");
     setNotice("");
@@ -182,6 +202,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
       const firstFailedCheck = checked?.checks.find((check) => !check.passed);
       setResult(output);
       setGrade(checked);
+      if (firstFailedCheck) recordFailure(checkMessage(firstFailedCheck));
       addAttempt({
         taskId,
         sql: code,
@@ -200,6 +221,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
         return;
       const message =
         error instanceof Error ? error.message : name("practice.runError");
+      recordFailure(message);
       setError(message);
       setResult(null);
       setGrade(null);
@@ -236,6 +258,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
     );
   }
   function clearFeedback() {
+    setFailedAttempt(null);
     setResult(null);
     setGrade(null);
     setError("");
@@ -519,7 +542,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
             ))}
           </div>
         </aside>
-        <section className="query-area" aria-label={name("practice.queryArea")}>
+        <section className={`query-area ${assistantStyles.queryArea}`} aria-label={name("practice.queryArea")}>
           <div className="editor-card">
             <div className="editor-toolbar">
               <span className="editor-file">
@@ -609,6 +632,18 @@ export default function Workspace({ taskId }: { taskId: string }) {
               </div>
             </div>
           </div>
+          <WorkspaceAssistant
+            key={`${taskId}:${accounts.active?.id ?? "guest"}`}
+            context={sqlContext}
+            failure={failedAttempt?.accountId === accounts.active?.id ? failedAttempt : null}
+            signedIn={!!accounts.active}
+            sessionReady={accounts.ready}
+            contextStatus={databaseStatus === "ready" ? namesStatus : databaseStatus}
+            onReloadContext={() => {
+              if (namesStatus === "error") void refreshCloudNames();
+              if (databaseStatus === "error") void reloadTrainingDatabase();
+            }}
+          />
           {notice && (
             <p className="notice-banner" role="status">
               {notice}

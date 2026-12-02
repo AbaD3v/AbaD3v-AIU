@@ -1,0 +1,4 @@
+.loading, .error, .answer { margin: 0; font-size: .9rem; line-height: 1.55; overflow-wrap: anywhere; }
+.loading { color: var(--muted); }
+.error { display: grid; justify-items: start; gap: 8px; color: #963d32; }
+.answer { padding: 12px 14px; border-left: 3px solid var(--green); background: var(--soft); white-space: pre-wrap; }

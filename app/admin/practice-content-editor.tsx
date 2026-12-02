@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { BookOpen, ChevronRight, FileText, RotateCcw, Search } from "lucide-react";
-import { modules, tasks } from "@/app/lib/sql/course";
+import { getTask, modules, tasks } from "@/app/lib/sql/course";
 import { lessonContentGroups } from "@/app/lib/site-names/practice-lesson";
 import {
   mergeNameChanges, nameDefaults, resolveName,
@@ -11,6 +11,7 @@ import {
 import {
   refreshCloudNames, saveSiteNames, useNamesLoadStatus, useNameValues,
 } from "@/app/lib/site-names/store";
+import ExerciseGenerator from "./exercise-generator";
 import styles from "./practice-content-editor.module.css";
 
 type Field = { key: NameKey; label: string; kind: "text" | "multiline" | "sql" };
@@ -91,6 +92,8 @@ export default function PracticeContentEditor() {
     return fields.length ? [{ ...section, fields }] : [];
   });
   const active = results.find((section) => section.id === selectedId) ?? results[0];
+  const activeTask = active && getTask(active.id);
+  const activeModule = modules.find((module) => module.id === active?.module);
   const showTopics = active?.titleKey !== undefined && !query;
   const visibleFields = showTopics && topic !== "Все поля"
     ? active.fields.filter(({ key }) => topicOf(key) === topic)
@@ -179,7 +182,14 @@ export default function PracticeContentEditor() {
                 <ChevronRight size={14} aria-hidden="true" />
                 {active.titleKey ? "Задание" : active.module ? "Модуль" : "Практикум"}
               </div>
-              <h2>{titleOf(active, stored)}</h2>
+              <div className={styles.titleRow}>
+                <h2>{titleOf(active, stored)}</h2>
+                <ExerciseGenerator
+                  key={active.id}
+                  initialTopic={activeTask?.tags.join(", ") ?? activeModule?.subtitle ?? ""}
+                  taskDifficulty={activeTask?.difficulty}
+                />
+              </div>
               {showTopics && <div className={styles.topics} role="group" aria-label="Раздел задания">
                 {["Все поля", "Условие", "Подсказки", "Теория", "SQL и разбор"].map((label) => (
                   <button key={label} type="button" aria-pressed={label === topic} onClick={() => setTopic(label)}>

@@ -4,6 +4,8 @@ import { useSiteNames } from "@/app/lib/site-names/store";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import AssistantResponse from "@/app/components/sql/assistant-response";
+import { useSqlAssistant } from "@/app/lib/sql/assistant";
 import { getTask, taskHref } from "../lib/sql/course";
 import { refreshCloudQuestions, useQuizLoadStatus, useQuizQuestions, type QuizQuestion } from "../lib/sql/quiz";
 import { useAccounts } from "../lib/accounts/store";
@@ -164,6 +166,7 @@ function Attempt({ taskId, questions, training = false, onReturn }: AttemptProps
           {question.explanation && <p><strong>{name("quiz.explanation")}</strong> {question.explanation}</p>}
         </article>
       ))}
+      {mistakes.length > 0 && <QuizMistakeAssistant taskId={taskId} mistakes={mistakes} />}
     </section>}
     <div className={styles.controls}>
       {finished ? training
@@ -182,4 +185,48 @@ function Attempt({ taskId, questions, training = false, onReturn }: AttemptProps
         </fieldset>}
     </div>
   </>;
+}
+
+function QuizMistakeAssistant({ taskId, mistakes }: {
+  taskId: string;
+  mistakes: { question: QuizQuestion; answer: number }[];
+}) {
+  const { active, ready } = useAccounts();
+  const assistant = useSqlAssistant();
+  if (!ready) return null;
+  if (!active) return (
+    <p className={styles.assistantInvite}>
+      <Link href={`/account/?task=${encodeURIComponent(taskId)}`}>Войдите в аккаунт</Link>, чтобы разобрать ошибки с ИИ.
+    </p>
+  );
+
+  function review() {
+    assistant.send({
+      mode: "review-quiz",
+      context: {
+        taskId,
+        mistakes: mistakes.map(({ question, answer }) => ({
+          question: question.prompt,
+          given: question.options[answer],
+          correct: question.options[question.correctIndex],
+        })),
+      },
+    });
+  }
+
+  if (assistant.status === "idle") return (
+    <button className={`button button-secondary ${styles.reviewAction}`} type="button" onClick={review}>
+      Разобрать ошибки с ИИ
+    </button>
+  );
+  return (
+    <section className={styles.assistantReview} aria-label="Разбор ошибок с ИИ">
+      <h3>Разбор с ИИ</h3>
+      <AssistantResponse assistant={assistant} />
+      {assistant.status === "success" && <div className={styles.exercise}>
+        <h4>Короткое упражнение</h4>
+        <p>Вернитесь к вопросу «{mistakes[0].question.prompt}». Приведите пример данных, на котором можно проверить ваш первоначальный ответ.</p>
+      </div>}
+    </section>
+  );
 }
