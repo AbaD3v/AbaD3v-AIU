@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { emptyProgress, emptyStudy } from "../../app/lib/sql/progress";
 
+test.use({ viewport: { width: 1440, height: 900 } });
+
 const api = "http://127.0.0.1:54321";
 const assistantUrl = `${api}/functions/v1/sql-assistant`;
 const studentId = "a84ba409-9052-4675-81b9-e34508cdbccb";
@@ -69,6 +71,8 @@ async function captureRequest(page: Page, send: () => Promise<void>) {
 const clickRequest = (page: Page, button: Locator) => captureRequest(page, () => button.click());
 const reply = (route: Route, text: string) => route.fulfill({ json: { data: { text } } });
 const assistantPanel = (page: Page) => page.getByRole("complementary", { name: "Помощник по SQL" });
+const assistantDialog = (page: Page) => page.getByRole("dialog", { name: "Помощник по SQL" });
+const chatToggle = (page: Page) => page.getByRole("button", { name: "ИИ-помощник" });
 const chatLog = (panel: Locator) => panel.getByRole("log", { name: "Переписка с помощником" });
 const chatTurns = (panel: Locator) => chatLog(panel).locator(":scope > ol > li");
 
@@ -199,29 +203,6 @@ test("разбор учитывает проверенный SQL и схему, 
   await expect(turns).toHaveCount(3);
   await expect(last.getByText(question, { exact: true })).toHaveCount(1);
 
-  for (const width of [1440, 1024, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect(panel.getByRole("textbox", { name: "Задать вопрос" })).toBeEditable();
-    await expect(editor).toBeEditable();
-    await checkCodeScroll(answer);
-    const scrollRange = await chatLog(panel).evaluate((log) => {
-      log.scrollTop = 80;
-      return log.scrollTop > 0 && log.scrollHeight > log.clientHeight;
-    });
-    expect(scrollRange).toBe(true);
-    await replaceSql("SELECT title, price FROM goods;");
-    await page.getByRole("button", { name: "Проверить решение" }).click();
-    await expect(page.getByRole("heading", { name: "Отлично, решение работает!" })).toBeVisible();
-    const editorCard = (await page.locator(".editor-card").boundingBox())!;
-    const panelBox = (await panel.boundingBox())!;
-    if (width === 390) {
-      expect(panelBox.y).toBeGreaterThanOrEqual(editorCard.y + editorCard.height - 1);
-    } else {
-      expect(panelBox.x).toBeGreaterThanOrEqual(editorCard.x + editorCard.width - 1);
-    }
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  }
-
   const lastParagraph = answer.getByText("Сначала проверьте одну строку", { exact: false });
   await lastParagraph.scrollIntoViewIfNeeded();
   await expect(lastParagraph).toBeInViewport();
@@ -230,7 +211,6 @@ test("разбор учитывает проверенный SQL и схему, 
   await expect(last.locator("details pre")).toHaveText(current);
   await expect(first.locator("details pre")).toHaveText(syntax);
   await expect(panel.getByRole("textbox", { name: "Задать вопрос" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test("ответ, пришедший после перехода, относится к исходному заданию", async ({ page }) => {
@@ -421,7 +401,7 @@ test("разбор теста отправляет только ошибки и 
   }
 });
 
-test("гость видит приглашение войти, панель располагается рядом или под редактором", async ({ page }) => {
+test("гость открывает помощник на телефоне и видит приглашение войти", async ({ page }) => {
   await mockCourse(page, false);
   let calls = 0;
   await page.route(assistantUrl, (route) => { calls++; return route.abort(); });
@@ -431,13 +411,15 @@ test("гость видит приглашение войти, панель ра
   await expect(panel.getByRole("link", { name: "Войти" })).toBeVisible();
   const editor = page.getByTestId("sql-editor");
   await expect(editor).toBeVisible();
-  const card = page.locator(".editor-card");
-  const desktop = (await card.boundingBox())!;
-  expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(desktop.x + desktop.width - 1);
   await page.setViewportSize({ width: 390, height: 844 });
-  const mobile = (await card.boundingBox())!;
-  expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(mobile.y + mobile.height - 1);
+  const toggle = chatToggle(page);
+  const dialog = assistantDialog(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(dialog.getByRole("link", { name: "Войти" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await dialog.getByRole("button", { name: "Закрыть помощник" }).click();
+  await expect(dialog).toBeHidden();
 
   await editor.click();
   await editor.press("ControlOrMeta+a");
@@ -452,3 +434,80 @@ test("гость видит приглашение войти, панель ра
   await expect(page.getByRole("button", { name: "Разобрать ошибки с ИИ" })).toHaveCount(0);
   expect(calls).toBe(0);
 });
+
+for (const width of [390, 1024, 1440]) {
+  test("открытие, прокрутка и закрытие чата при " + width + " px", async ({ page, context }) => {
+    const wide = width === 1440;
+    await page.setViewportSize({ width, height: 900 });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await mockCourse(page);
+    await page.route(assistantUrl, (route) => {
+      const { question } = route.request().postDataJSON().context;
+      return reply(route, "Ответ на " + question + "\n\n" + formattedAnswer);
+    });
+
+    await page.goto(taskPath);
+    const toggle = chatToggle(page);
+    const dialog = assistantDialog(page);
+    const close = dialog.getByRole("button", { name: "Закрыть помощник" });
+    const field = dialog.getByRole("textbox", { name: "Задать вопрос" });
+    const log = chatLog(dialog);
+    const turns = chatTurns(dialog);
+    await expect(page.getByText("Выведите title из goods по условию преподавателя.", { exact: true })).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", wide ? "true" : "false");
+    if (wide) {
+      await close.click();
+      await expect(dialog).toBeHidden();
+      await expect(toggle).toBeFocused();
+    }
+    await toggle.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("data-docked", String(wide));
+    await field.scrollIntoViewIfNeeded();
+    await expect(field).toBeInViewport();
+    await expect(field).toBeEditable();
+
+    for (let index = 1; index <= 3; index++) {
+      const question = "Вопрос " + index;
+      await field.fill(question);
+      await clickRequest(page, dialog.getByRole("button", { name: "Отправить" }));
+      await expect(turns.nth(index - 1).getByText("Ответ на " + question, { exact: true })).toBeVisible();
+    }
+    await expect(turns).toHaveCount(3);
+    const distanceFromEnd = () => log.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
+    await log.press("Home");
+    await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBeLessThanOrEqual(4);
+    await log.press("End");
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
+    const answer = turns.last().getByRole("region", { name: "Ответ помощника" });
+    await checkCodeScroll(answer);
+    await checkCopy(page, answer);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    async function checkEditor() {
+      const editor = page.getByTestId("sql-editor");
+      await editor.click();
+      await editor.press("ControlOrMeta+a");
+      await page.keyboard.insertText("SELECT title, price FROM goods;");
+      await page.getByRole("button", { name: "Проверить решение" }).click();
+      await expect(page.getByRole("heading", { name: "Отлично, решение работает!" })).toBeVisible();
+    }
+    if (wide) {
+      const card = (await page.locator(".editor-card").boundingBox())!;
+      const dock = (await dialog.boundingBox())!;
+      expect(card.x + card.width).toBeLessThanOrEqual(dock.x + 1);
+      await checkEditor();
+    }
+    await field.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeFocused();
+    if (!wide) await checkEditor();
+    await toggle.click();
+    await expect(dialog).toBeVisible();
+    await expect(turns).toHaveCount(3);
+    await close.click();
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+}
