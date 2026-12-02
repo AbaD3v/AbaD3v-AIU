@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { SiteBrand, SiteName } from "@/app/components/sql/site-name";
 import { staticNames } from "@/app/lib/site-names/registry";
+import { DATASET_COUNT } from "@/app/lib/sql/schema";
 
 export const metadata = { title: staticNames["nav.about"] };
 export default function AboutPage() {
@@ -40,8 +41,8 @@ export default function AboutPage() {
           <CheckCheck size={25} />
           <h2><SiteName nameKey="about.check" /></h2>
           <p>
-            Каждое решение проверяется на трёх наборах данных. Разные правильные
-            способы решения принимаются.
+            Каждое решение проверяется на {DATASET_COUNT} наборах данных. Разные
+            правильные способы решения принимаются.
           </p>
         </article>
         <article>

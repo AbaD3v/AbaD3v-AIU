@@ -11,9 +11,12 @@ import {
   Table2,
 } from "lucide-react";
 import { trainingTables, trainingRows } from "@/app/lib/sql/training-database";
+import { DATASET_COUNT } from "@/app/lib/sql/schema";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { tasks, taskHref } from "@/app/lib/sql/course";
 import { DataTable, PageHeading, DatabaseBadge } from "@/app/components/sql/ui";
+
+const pageSize = 50;
 
 export default function DatabasePage() {
   const name = useSiteNames();
@@ -23,14 +26,15 @@ export default function DatabasePage() {
   const [selected, setSelected] = useState("products");
   const [tab, setTab] = useState("data");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const table = tables.find((item) => item.originalName === selected)!;
-  const rows = shopData[selected].filter((row) =>
-    row.some((value) =>
-      String(value ?? "")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-    ),
-  );
+  const search = query.trim().toLocaleLowerCase("ru");
+  const rows = search ? shopData[selected].filter((row) =>
+    row.some((value) => String(value ?? "").toLocaleLowerCase("ru").includes(search)),
+  ) : shopData[selected];
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pages - 1);
+  const rowOffset = currentPage * pageSize;
   const task = tasks.find((item) => item.tables.includes(selected))!;
   return (
     <div className="page">
@@ -96,6 +100,7 @@ export default function DatabasePage() {
                 onClick={() => {
                   setSelected(item.originalName);
                   setQuery("");
+                  setPage(0);
                 }}
               >
                 <Table2 size={17} />
@@ -157,15 +162,27 @@ export default function DatabasePage() {
                   aria-label={name("database.search")}
                   placeholder={name("database.search")}
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => { setQuery(event.target.value); setPage(0); }}
                 />
               </label>
             </div>
             <DataTable
               columns={table.fields.map((field) => field.name)}
-              rows={rows}
+              rows={rows.slice(rowOffset, rowOffset + pageSize)}
+              rowOffset={rowOffset}
               caption={name(`table.${table.originalName}`)}
             />
+            {pages > 1 && (
+              <nav className="table-search-row" aria-label="Страницы таблицы">
+                <span role="status">Страница {currentPage + 1} из {pages}</span>
+                <div>
+                  <button type="button" className="button button-secondary" disabled={currentPage === 0}
+                    onClick={() => setPage(currentPage - 1)}>{name("common.back")}</button>{" "}
+                  <button type="button" className="button button-secondary" disabled={currentPage + 1 === pages}
+                    onClick={() => setPage(currentPage + 1)}>Далее</button>
+                </div>
+              </nav>
+            )}
           </section>
         </div>
       ) : (
@@ -186,6 +203,7 @@ export default function DatabasePage() {
                   setSelected(item.originalName);
                   setTab("data");
                   setQuery("");
+                  setPage(0);
                 }}
               >
                 <div>
@@ -230,7 +248,7 @@ export default function DatabasePage() {
       )}
       <p className="data-disclaimer">
         Все записи вымышлены. Суммы — в условных единицах. При проверке
-        используются ещё два набора с изменёнными данными.
+        используются ещё {DATASET_COUNT - 1} наборов с изменёнными данными.
       </p>
     </div>
   );

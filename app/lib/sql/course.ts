@@ -241,7 +241,7 @@ export const tasks: Task[] = [
     theory:
       "JOIN соединяет связанные строки двух таблиц. Условие ON определяет соответствие. Псевдонимы o и c сокращают запись и устраняют неоднозначность столбца id.",
     example:
-      "SELECT oi.order_id, p.name\nFROM order_items AS oi\nJOIN products AS p ON oi.product_id = p.id;",
+      "SELECT oi.order_id, p.name\nFROM order_items AS oi\nJOIN products AS p ON oi.product_id = p.id\nORDER BY oi.id\nLIMIT 20;",
     solution:
       "SELECT o.id AS order_id, c.name AS customer_name, o.ordered_at FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.status = 'completed';",
     explanation:

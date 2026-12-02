@@ -1,13 +1,24 @@
 import type { Task } from "./course";
-import { createShopData, shopData, tables, type Cell } from "./schema";
+import { createShopData, datasetIdOffset, shopData, starterShopData, tables, type Cell } from "./schema";
+
+export const TRAINING_DATA_VERSION = 2;
+export const MAX_TRAINING_CONFIG_BYTES = 450_000;
 
 export type TrainingDatabase = {
   names: Record<string, string>;
   rows: Record<string, Cell[][]>;
+  dataVersion?: typeof TRAINING_DATA_VERSION;
 };
 
-export const defaultTrainingDatabase: TrainingDatabase = { names: {}, rows: {} };
+export const defaultTrainingDatabase: TrainingDatabase = { names: {}, rows: {}, dataVersion: TRAINING_DATA_VERSION };
 const identifiers = new Set(tables.flatMap(table => [table.name, ...table.fields.map(field => field.name)]));
+const referencesByTable = new Map(tables.map(table => [table.name, table.fields.flatMap((field, index) =>
+  field.reference ? [{ index, parent: field.reference.split(".")[0] }] : [],
+)]));
+
+export function maxTrainingRows(table: string) {
+  return table === "order_items" ? 2000 : 1000;
+}
 
 export function databaseIdentifier(config: TrainingDatabase, name: string) {
   return Object.hasOwn(config.names, name) ? config.names[name] : name;
@@ -16,7 +27,8 @@ export function databaseIdentifier(config: TrainingDatabase, name: string) {
 export function parseTrainingDatabase(value: unknown): TrainingDatabase {
   if (!value || typeof value !== "object" || !("names" in value) || !("rows" in value)
       || !value.names || typeof value.names !== "object" || Array.isArray(value.names)
-      || !value.rows || typeof value.rows !== "object" || Array.isArray(value.rows)) {
+      || !value.rows || typeof value.rows !== "object" || Array.isArray(value.rows)
+      || ("dataVersion" in value && value.dataVersion !== TRAINING_DATA_VERSION)) {
     throw new Error("Некорректный формат учебной базы.");
   }
 
@@ -32,10 +44,14 @@ export function parseTrainingDatabase(value: unknown): TrainingDatabase {
   }
 
   const rows: TrainingDatabase["rows"] = {};
+  const current = "dataVersion" in value;
+  const baseline = current ? shopData : starterShopData;
   for (const [key, entries] of Object.entries(value.rows)) {
     const table = tables.find(item => item.name === key);
-    if (!table || !Array.isArray(entries) || entries.length > 500) {
-      throw new Error(`В таблице ${key} должно быть не больше 500 строк.`);
+    if (!table || !Array.isArray(entries)) throw new Error(`Некорректные строки таблицы ${key}.`);
+    const limit = maxTrainingRows(key);
+    if (entries.length > limit) {
+      throw new Error(`В таблице ${key} должно быть не больше ${limit} строк.`);
     }
     const ids = new Set<number>();
     for (const [index, row] of entries.entries()) {
@@ -54,24 +70,46 @@ export function parseTrainingDatabase(value: unknown): TrainingDatabase {
       if (ids.has(row[0])) throw new Error(`${key}: повторяется ID ${row[0]}.`);
       ids.add(row[0]);
     }
-    if (JSON.stringify(entries) !== JSON.stringify(shopData[key])) rows[key] = entries;
+    if (JSON.stringify(entries) !== JSON.stringify(baseline[key])) rows[key] = entries;
   }
 
-  const config = { names, rows };
-  if (new TextEncoder().encode(JSON.stringify(config)).length > 450_000) {
+  const config: TrainingDatabase = current ? { names, rows, dataVersion: TRAINING_DATA_VERSION } : { names, rows };
+  if (new TextEncoder().encode(JSON.stringify(config)).length > MAX_TRAINING_CONFIG_BYTES) {
     throw new Error("Учебная база слишком большая. Сократите число строк или длину значений.");
   }
   return config;
 }
 
-export function trainingRows(config: TrainingDatabase, variant = 0) {
-  const data = createShopData(variant);
-  if (!variant) return { ...data, ...config.rows };
+function visibleRows(config: TrainingDatabase) {
+  if (config.dataVersion === TRAINING_DATA_VERSION || !Object.keys(config.rows).length) {
+    return { ...shopData, ...config.rows };
+  }
+  // Unversioned publications replaced whole tables in the original small fixture.
+  const visible: TrainingDatabase["rows"] = {};
+  const generatedIds = new Map<string, Set<Cell>>();
+  for (const { name } of tables) {
+    const original = config.rows[name] ?? starterShopData[name];
+    const reserved = new Set(original.map(row => row[0]));
+    const references = referencesByTable.get(name) ?? [];
+    const generated = shopData[name].slice(starterShopData[name].length);
+    const extras = generated.filter(row => !reserved.has(row[0])
+      && references.every(({ index, parent }) => generatedIds.get(parent)?.has(row[index])));
+    generatedIds.set(name, new Set(extras.map(row => row[0])));
+    visible[name] = config.rows[name] || extras.length !== generated.length ? [...original, ...extras] : shopData[name];
+  }
+  return visible;
+}
 
-  const shift = variant * 100;
+export function trainingRows(config: TrainingDatabase, variant = 0) {
+  const visible = visibleRows(config);
+  if (!variant) return visible;
+  const data = createShopData(variant);
+  if (!Object.keys(config.rows).length) return data;
+
+  const shift = datasetIdOffset(variant);
   for (const table of tables) {
-    const custom = config.rows[table.name];
-    if (!custom) continue;
+    const custom = visible[table.name];
+    if (custom === shopData[table.name]) continue;
     const original = new Map(shopData[table.name].map(row => [row[0], row]));
     const hidden = new Map(data[table.name].map(row => [Number(row[0]) - shift, row]));
     const customIds = new Set(custom.map(row => row[0]));
@@ -92,10 +130,11 @@ export function trainingRows(config: TrainingDatabase, variant = 0) {
   // Retain the base reference when a hidden variant points to a removed parent.
   // Variant-only rows can be omitted when their parent no longer exists.
   for (const table of tables) {
-    const base = new Map((config.rows[table.name] ?? shopData[table.name]).map(row => [Number(row[0]) + shift, row]));
-    const references = table.fields.flatMap((field, index) => field.reference
-      ? [{ index, ids: new Set(data[field.reference.split(".")[0]].map(row => row[0])) }]
-      : []);
+    const tableReferences = referencesByTable.get(table.name) ?? [];
+    if (!tableReferences.length) continue;
+    const base = new Map(visible[table.name].map(row => [Number(row[0]) + shift, row]));
+    const references = tableReferences.map(({ index, parent }) =>
+      ({ index, ids: new Set(data[parent].map(row => row[0])) }));
     data[table.name] = data[table.name].filter(row => references.every(({ index, ids }) => {
       if (ids.has(row[index])) return true;
       const original = base.get(Number(row[0]));

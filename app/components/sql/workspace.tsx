@@ -809,7 +809,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
                             <strong>{checkNames[i] ? name(checkNames[i]) : check.label}</strong>
                             <p>{check.feedback ? formatCheckFeedback(name(check.feedback.key), check.feedback.counts) : check.message}</p>
                           </div>
-                          <span>{i + 1}/3</span>
+                          <span>{i + 1}/{grade.checks.length}</span>
                         </div>
                       ))}
                     </div>

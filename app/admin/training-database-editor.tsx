@@ -1,12 +1,15 @@
 "use client";
 
 import { Check, Database, GitBranch, KeyRound, Plus, RotateCcw, Search, Table2, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { SqlClient } from "@/app/lib/sql/client";
-import { shopData, tables } from "@/app/lib/sql/schema";
+import { DATASET_COUNT, tables } from "@/app/lib/sql/schema";
 import {
   defaultTrainingDatabase,
+  maxTrainingRows,
   parseTrainingDatabase,
+  trainingRows,
+  TRAINING_DATA_VERSION,
   type TrainingDatabase,
 } from "@/app/lib/sql/training-database";
 import {
@@ -21,11 +24,12 @@ type Draft = { names: TrainingDatabase["names"]; rows: Record<string, string[][]
 const pageSize = 12;
 
 function editDatabase(config: TrainingDatabase): Draft {
+  const rows = trainingRows(config);
   return {
     names: { ...config.names },
     rows: Object.fromEntries(tables.map(table => [
       table.name,
-      (config.rows[table.name] ?? shopData[table.name]).map(row => row.map(cell => String(cell ?? ""))),
+      rows[table.name].map(row => row.map(cell => String(cell ?? ""))),
     ])),
   };
 }
@@ -41,12 +45,14 @@ export default function TrainingDatabaseEditor() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const draft = editing?.draft ?? editDatabase(published.config);
+  const publishedDraft = useMemo(() => editDatabase(published.config), [published.config]);
+  const draft = editing?.draft ?? publishedDraft;
   const table = tables.find(item => item.name === selected)!;
   const rows = draft.rows[selected];
   const label = (key: string) => draft.names[key] || key;
+  const search = query.trim().toLocaleLowerCase("ru");
   const filtered = rows.map((row, index) => ({ row, index })).filter(({ row }) =>
-    row.some(value => value.toLocaleLowerCase("ru").includes(query.trim().toLocaleLowerCase("ru"))),
+    !search || row.some(value => value.toLocaleLowerCase("ru").includes(search)),
   );
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pages - 1);
@@ -82,6 +88,7 @@ export default function TrainingDatabaseEditor() {
     const worker = new SqlClient();
     try {
       const config = parseTrainingDatabase({
+        dataVersion: TRAINING_DATA_VERSION,
         names: Object.fromEntries(Object.entries(draft.names).map(([key, value]) => [key, value.trim()])),
         rows: Object.fromEntries(tables.map(item => [item.name, draft.rows[item.name].map(row =>
           row.map((value, index) => item.fields[index].type === "TEXT" || !value.trim() ? value : Number(value)),
@@ -94,7 +101,7 @@ export default function TrainingDatabaseEditor() {
       }
       setNotice(publish
         ? cloudEnabled ? "Учебная база опубликована." : "Учебная база сохранена в этом браузере."
-        : "Проверены связи между таблицами и SQL-примеры всех 15 заданий на трёх наборах данных.");
+        : `Проверены связи между таблицами и SQL-примеры всех 15 заданий. Наборов данных: ${DATASET_COUNT}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось проверить учебную базу.");
     } finally {
@@ -191,7 +198,7 @@ export default function TrainingDatabaseEditor() {
                     <input type="search" aria-label="Поиск по строкам" placeholder="Поиск по строкам" value={query}
                       onChange={event => { setQuery(event.target.value); setPage(0); }} />
                   </label>
-                  <button className="button button-secondary" type="button" onClick={addRow} disabled={rows.length >= 500}>
+                  <button className="button button-secondary" type="button" onClick={addRow} disabled={rows.length >= maxTrainingRows(selected)}>
                     <Plus size={16} aria-hidden="true" /> Добавить строку
                   </button>
                 </div>

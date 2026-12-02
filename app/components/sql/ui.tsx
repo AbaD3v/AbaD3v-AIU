@@ -94,12 +94,14 @@ export function DataTable({
   columns,
   rows,
   max = 1000,
+  rowOffset = 0,
   caption,
   emptyMessage = "Запрос выполнен. Ни одна строка не соответствует условиям.",
 }: {
   columns: string[];
   rows: Cell[][];
   max?: number;
+  rowOffset?: number;
   caption?: string;
   emptyMessage?: string;
 }) {
@@ -128,7 +130,7 @@ export function DataTable({
         <tbody>
           {rows.slice(0, max).map((row, i) => (
             <tr key={i}>
-              <td className="row-index">{i + 1}</td>
+              <td className="row-index">{rowOffset + i + 1}</td>
               {row.map((value, j) => (
                 <td
                   key={j}
