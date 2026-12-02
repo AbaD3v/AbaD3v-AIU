@@ -43,6 +43,19 @@ npm run dev
 | `npm run lint` | Проверить код ESLint |
 | `npm run build` | Подготовить SQL-ресурсы и собрать статический сайт в `out/` |
 | `npm start` | Запустить локальный просмотр готового `out/` через `serve` |
+| `npm run test:e2e` | Проверить путь гостя в Chromium на уже собранном `out/` |
+
+### Как проверить PR локально
+
+Для каждого PR в `main` GitHub Actions устанавливает зависимости из lockfile, проверяет код, собирает сайт в деморежиме и открывает его в Chromium. Для такого же запуска локально используйте Node.js 24 и выполните из корня проекта:
+
+```bash
+npm ci
+npx playwright install --with-deps --only-shell chromium
+npm run check:release
+```
+
+Команда последовательно запускает ESLint, проверку типов, модульные тесты, сборку и браузерный тест. Она использует локальные учебные данные, даже если разработчик настроил Supabase в `.env.local`. Браузерный тест сам поднимает сервер для `out/` на `127.0.0.1:4173` и останавливает его по завершении. Он проверяет выдачу SQL, зачёт задания и восстановление запроса и прогресса после перезагрузки.
 
 ### Публикация
 
@@ -59,13 +72,13 @@ npm start
 
 | Часть приложения | Технологии |
 | --- | --- |
-| Интерфейс и маршрутизация | Next.js 16.4.2, React 19.3, TypeScript |
+| Интерфейс и маршрутизация | Next.js 16.4.x, React 19.3, TypeScript |
 | Оформление | Tailwind CSS 4, глобальные стили, Lucide React |
 | Редактор запросов | CodeMirror 6, SQL-подсветка и автодополнение |
 | Выполнение SQL | SQLite через sql.js и WebAssembly, отдельный Web Worker |
 | Аккаунты и данные | Supabase Auth, PostgreSQL с RLS, localStorage для гостей и деморежима |
 | Сборка SQL-ресурсов | esbuild и `scripts/prepare-sql.mjs` |
-| Проверки | Node.js test runner с tsx, TypeScript, ESLint |
+| Проверки | Node.js test runner с tsx, TypeScript, ESLint, Playwright (Chromium) |
 
 ## Программа курса
 

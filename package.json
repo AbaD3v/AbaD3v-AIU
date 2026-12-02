@@ -10,7 +10,9 @@
     "predev": "node scripts/prepare-sql.mjs",
     "prebuild": "node scripts/prepare-sql.mjs",
     "test": "node --import tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:e2e": "playwright test",
+    "check:release": "node scripts/check-release.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -24,12 +26,13 @@
     "@supabase/supabase-js": "2.90.1",
     "@uiw/react-codemirror": "^4.25.12",
     "lucide-react": "^1.72.0",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sql.js": "^1.16.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -37,7 +40,7 @@
     "@types/sql.js": "^1.4.11",
     "esbuild": "^0.28.2",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "serve": "^14.2.7",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
