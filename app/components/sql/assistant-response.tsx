@@ -129,6 +129,19 @@ function CodeBlock({ text, sql }: { text: string; sql: boolean }) {
   );
 }
 
+export function AssistantAnswer({ text }: { text: string }) {
+  return (
+    <section className={styles.content} aria-label="Ответ помощника" aria-live="polite">
+      {blocksOf(text).map((block, index) => {
+        if (block.kind === "code") return <CodeBlock key={index + ":" + block.text} text={block.text} sql={block.sql} />;
+        if (block.kind === "paragraph") return <p key={index}>{inline(block.text)}</p>;
+        const items = block.items.map((item, itemIndex) => <li key={itemIndex}>{inline(item)}</li>);
+        return block.start === null ? <ul key={index}>{items}</ul> : <ol key={index} start={block.start}>{items}</ol>;
+      })}
+    </section>
+  );
+}
+
 export default function AssistantResponse({ assistant }: { assistant: ReturnType<typeof useSqlAssistant> }) {
   if (assistant.status === "idle") return null;
   if (assistant.status === "loading") return (
@@ -144,14 +157,5 @@ export default function AssistantResponse({ assistant }: { assistant: ReturnType
       </button>
     </div>
   );
-  return (
-    <section className={styles.answer} aria-label="Ответ помощника" aria-live="polite">
-      {blocksOf(assistant.text).map((block, index) => {
-        if (block.kind === "code") return <CodeBlock key={index + ":" + block.text} text={block.text} sql={block.sql} />;
-        if (block.kind === "paragraph") return <p key={index}>{inline(block.text)}</p>;
-        const items = block.items.map((item, itemIndex) => <li key={itemIndex}>{inline(item)}</li>);
-        return block.start === null ? <ul key={index}>{items}</ul> : <ol key={index} start={block.start}>{items}</ol>;
-      })}
-    </section>
-  );
+  return <div className={styles.answer}><AssistantAnswer text={assistant.text} /></div>;
 }

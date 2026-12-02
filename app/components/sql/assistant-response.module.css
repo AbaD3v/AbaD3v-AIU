@@ -53,28 +53,33 @@
 }
 
 .answer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
   border-left: 3px solid var(--green);
   color: var(--ink);
   background: var(--soft);
 }
 
-.answer p,
-.answer li {
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.content p,
+.content li {
   white-space: pre-line;
 }
 
-.answer :is(ul, ol) {
+.content :is(ul, ol) {
   display: grid;
   gap: 4px;
   margin: 0;
   padding-inline-start: 1.35em;
 }
 
-.answer ul { list-style: disc; }
-.answer ol { list-style: decimal; }
+.content ul { list-style: disc; }
+.content ol { list-style: decimal; }
 
 .inlineCode {
   padding: .1em .3em;
