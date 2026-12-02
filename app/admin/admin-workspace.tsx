@@ -22,6 +22,7 @@ import TrainingDatabaseEditor from "./training-database-editor";
 import StudentPanel from "./student-panel";
 import PracticeContentEditor from "./practice-content-editor";
 import ReferenceEditor from "./reference-editor";
+import AdminOverviewAnalytics from "./admin-overview-analytics";
 import styles from "./admin-workspace.module.css";
 
 const sections = [
@@ -178,6 +179,7 @@ function Workspace({
                 </div>
               ))}
             </dl>
+            <AdminOverviewAnalytics students={students} />
             <div className={styles.shortcuts}>
               {sections.slice(1).map(({ id, title, description, Icon }) => (
                 <a key={id} href={`#${id}`} className={styles.shortcut}>
