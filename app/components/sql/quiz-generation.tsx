@@ -10,6 +10,7 @@ import {
 import type { Task } from "@/app/lib/sql/course";
 import { trainingTask, type TrainingDatabase } from "@/app/lib/sql/training-database";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
+import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import QuizQuestionFields from "./quiz-question-fields";
 import styles from "./quiz-editor.module.css";
@@ -144,9 +145,12 @@ function GenerationForm({ task, config, saving, canEdit, onAppend }: {
           </label>
           <label className={styles.field}>
             Сложность
-            <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as GenerationDifficulty)}>
-              {generationDifficulties.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            <span className={styles.selectControl}>
+              <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as GenerationDifficulty)}>
+                {generationDifficulties.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" />
+            </span>
           </label>
           <label className={styles.field}>
             Количество вопросов
@@ -166,8 +170,9 @@ function GenerationForm({ task, config, saving, canEdit, onAppend }: {
         <section className={styles.generationPreview} aria-labelledby={`${prefix}-preview`}>
           <h4 id={`${prefix}-preview`}>Предпросмотр вопросов</h4>
           {candidates.map((candidate) => (
-            <fieldset key={candidate.number} className={styles.generationCard} disabled={loading || saving || !canEdit}>
-              <legend>Вопрос {candidate.number}</legend>
+            <fieldset key={candidate.number} className={styles.generationCard} disabled={loading || saving || !canEdit}
+              aria-labelledby={`${prefix}-question-${candidate.number}`}>
+              <p id={`${prefix}-question-${candidate.number}`} className={styles.questionTitle}>Вопрос {candidate.number}</p>
               <label className={styles.candidateSelection}>
                 <input type="checkbox" checked={candidate.selected}
                   onChange={(event) => updateCandidate(candidate.number, { selected: event.target.checked })} />
