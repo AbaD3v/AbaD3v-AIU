@@ -5,7 +5,7 @@ import { useAccounts } from "@/app/lib/accounts/store";
 import { lessonFieldKey } from "@/app/lib/site-names/practice-lesson";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,7 @@ import {
   KeyRound,
   Lightbulb,
   LoaderCircle,
+  MessageCircle,
   Play,
   RotateCcw,
   Square,
@@ -55,7 +56,7 @@ import { formatCheckFeedback } from "@/app/lib/sql/check-feedback";
 import quizEntryStyles from "./workspace-quiz-entry.module.css";
 import contentStyles from "./workspace-content.module.css";
 import WorkspaceAssistant, { type FailedSqlAttempt } from "./workspace-assistant";
-import assistantStyles from "./workspace-assistant.module.css";
+import layout from "./workspace-assistant-layout.module.css";
 
 function EditorLoading() {
   const name = useSiteNames();
@@ -72,7 +73,109 @@ const Editor = dynamic(() => import("./editor"), {
   loading: EditorLoading,
 });
 
+function useAssistantPanel() {
+  const area = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const [docked, setDocked] = useState(false);
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded ?? docked;
+
+  useEffect(() => {
+    if (!area.current) return;
+    // Leave room for the SQL column, a 16px gap and at least 360px of chat.
+    const observer = new ResizeObserver(([entry]) => setDocked(entry.contentRect.width >= 800));
+    observer.observe(area.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const restoreFocus = useCallback(() => {
+    const target = opener.current?.isConnected ? opener.current : toggle.current;
+    target?.focus();
+  }, []);
+
+  const close = useCallback(() => {
+    dialog.current?.close();
+    setExpanded(false);
+    restoreFocus();
+  }, [restoreFocus]);
+
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    if (!open) {
+      const hadFocus = panel.contains(document.activeElement);
+      panel.close();
+      if (hadFocus) restoreFocus();
+      return;
+    }
+    if (docked) {
+      if (panel.matches(":modal")) panel.close();
+      // A dock is part of the workspace. Opening it on load should not take focus.
+      panel.open = true;
+      const fitDock = () => {
+        if (area.current) {
+          panel.style.setProperty("--chat-workspace-top", `${area.current.getBoundingClientRect().top}px`);
+        }
+      };
+      fitDock();
+      window.addEventListener("resize", fitDock);
+      window.addEventListener("scroll", fitDock, { passive: true });
+      const escape = (event: KeyboardEvent) => {
+        if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog:modal")) {
+          event.preventDefault();
+          close();
+        }
+      };
+      window.addEventListener("keydown", escape);
+      return () => {
+        window.removeEventListener("keydown", escape);
+        window.removeEventListener("resize", fitDock);
+        window.removeEventListener("scroll", fitDock);
+      };
+    }
+
+    if (panel.open) panel.close();
+    const root = document.documentElement;
+    // Keep an existing scrollbar's space so opening the drawer cannot change its breakpoint.
+    if (window.innerWidth > root.clientWidth) root.style.setProperty("--chat-scrollbar-gutter", "stable");
+    panel.showModal();
+    const viewport = window.visualViewport;
+    function fitViewport() {
+      if (!viewport || !panel) return;
+      panel.style.setProperty("--chat-viewport-height", `${viewport.height}px`);
+      panel.style.setProperty("--chat-viewport-top", `${viewport.offsetTop}px`);
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement && panel.contains(field)) {
+        field.scrollIntoView({ block: "nearest" });
+      }
+    }
+    fitViewport();
+    viewport?.addEventListener("resize", fitViewport);
+    viewport?.addEventListener("scroll", fitViewport);
+    return () => {
+      viewport?.removeEventListener("resize", fitViewport);
+      viewport?.removeEventListener("scroll", fitViewport);
+      panel.style.removeProperty("--chat-viewport-height");
+      panel.style.removeProperty("--chat-viewport-top");
+      root.style.removeProperty("--chat-scrollbar-gutter");
+    };
+  }, [open, docked, close, restoreFocus]);
+
+  function show(button: HTMLButtonElement) {
+    opener.current = button;
+    setExpanded(true);
+    if (docked) requestAnimationFrame(() => dismiss.current?.focus());
+  }
+
+  return { area, dialog, toggle, dismiss, open, docked, show, close };
+}
+
 export default function Workspace({ taskId }: { taskId: string }) {
+  const panel = useAssistantPanel();
+  const chatScroll = useRef<HTMLDivElement>(null);
   const name = useSiteNames();
   const namesStatus = useNamesLoadStatus();
   const accounts = useAccounts();
@@ -111,6 +214,16 @@ export default function Workspace({ taskId }: { taskId: string }) {
     sql: code,
   };
   const [failedAttempt, setFailedAttempt] = useState<FailedSqlAttempt | null>(null);
+  const currentFailure = failedAttempt?.accountId === accounts.active?.id ? failedAttempt : null;
+  const openFromError = currentFailure && (
+    <button type="button" className={`text-link ${layout.openFromError}`}
+      aria-controls="sql-assistant-panel" onClick={(event) => {
+        panel.show(event.currentTarget);
+        requestAnimationFrame(() => chatScroll.current?.scrollTo({ top: 0 }));
+      }}>
+      Открыть помощник <MessageCircle size={14} aria-hidden="true" />
+    </button>
+  );
   const [leftTab, setLeftTab] = useState<"task" | "hints" | "theory">("task");
   const [bottomTab, setBottomTab] = useState<"result" | "check" | "history">(
     "result",
@@ -542,7 +655,9 @@ export default function Workspace({ taskId }: { taskId: string }) {
             ))}
           </div>
         </aside>
-        <section className={`query-area ${assistantStyles.queryArea}`} aria-label={name("practice.queryArea")}>
+        <section ref={panel.area} className={`query-area ${layout.queryArea}`}
+          data-expanded={panel.docked && panel.open} aria-label={name("practice.queryArea")}>
+          <div className={layout.sqlColumn}>
           <div className="editor-card">
             <div className="editor-toolbar">
               <span className="editor-file">
@@ -599,6 +714,11 @@ export default function Workspace({ taskId }: { taskId: string }) {
                 <span>{name("practice.run")}</span>
               </span>
               <div className="editor-actions">
+                <button type="button" ref={panel.toggle} className={`button ${layout.toggleChat}`}
+                  aria-controls="sql-assistant-panel" aria-expanded={panel.open}
+                  onClick={(event) => panel.open ? panel.close() : panel.show(event.currentTarget)}>
+                  <MessageCircle size={16} aria-hidden="true" />ИИ-помощник
+                </button>
                 {busy && (
                   <button className="button button-run" onClick={stop}>
                     <Square size={14} />
@@ -632,18 +752,6 @@ export default function Workspace({ taskId }: { taskId: string }) {
               </div>
             </div>
           </div>
-          <WorkspaceAssistant
-            key={`${taskId}:${accounts.active?.id ?? "guest"}`}
-            context={sqlContext}
-            failure={failedAttempt?.accountId === accounts.active?.id ? failedAttempt : null}
-            signedIn={!!accounts.active}
-            sessionReady={accounts.ready}
-            contextStatus={databaseStatus === "ready" ? namesStatus : databaseStatus}
-            onReloadContext={() => {
-              if (namesStatus === "error") void refreshCloudNames();
-              if (databaseStatus === "error") void reloadTrainingDatabase();
-            }}
-          />
           {notice && (
             <p className="notice-banner" role="status">
               {notice}
@@ -754,13 +862,13 @@ export default function Workspace({ taskId }: { taskId: string }) {
                   <div>
                     <h3>{name("practice.queryError")}</h3>
                     <p>{error}</p>
-                    <button
-                      className="text-link"
-                      onClick={() => setLeftTab("theory")}
-                    >
-                      {name("practice.showTheory")}
-                      <BookOpen size={14} />
-                    </button>
+                    <div className={layout.errorActions}>
+                      <button className="text-link" onClick={() => setLeftTab("theory")}>
+                        {name("practice.showTheory")}
+                        <BookOpen size={14} />
+                      </button>
+                      {openFromError}
+                    </div>
                   </div>
                 </div>
               )}
@@ -829,6 +937,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
                                 : name("practice.progressSaved"))
                             : name("practice.checkAdvice")}
                         </p>
+                        {!grade.passed && openFromError}
                       </div>
                     </div>
                     <div className="checks-list">
@@ -946,6 +1055,29 @@ export default function Workspace({ taskId }: { taskId: string }) {
             </span>
             <span>{name("practice.readOnly")}</span>
           </div>
+          </div>
+          <dialog ref={panel.dialog} id="sql-assistant-panel" className={layout.chat}
+            data-docked={panel.docked} aria-labelledby="sql-assistant-heading"
+            onCancel={(event) => { event.preventDefault(); panel.close(); }}>
+            <button ref={panel.dismiss} type="button" className={layout.closeChat}
+              aria-label="Закрыть помощник" title="Закрыть помощник" onClick={panel.close}>
+              <X size={18} aria-hidden="true" />
+            </button>
+            <div ref={chatScroll} className={layout.chatScroll}>
+              <WorkspaceAssistant
+                key={`${taskId}:${accounts.active?.id ?? "guest"}`}
+                context={sqlContext}
+                failure={currentFailure}
+                signedIn={!!accounts.active}
+                sessionReady={accounts.ready}
+                contextStatus={databaseStatus === "ready" ? namesStatus : databaseStatus}
+                onReloadContext={() => {
+                  if (namesStatus === "error") void refreshCloudNames();
+                  if (databaseStatus === "error") void reloadTrainingDatabase();
+                }}
+              />
+            </div>
+          </dialog>
         </section>
       </div>
       {modal === "restart" && (
