@@ -4,9 +4,11 @@ import { createShopData, datasetIdOffset, shopData, starterShopData, tables, typ
 export const TRAINING_DATA_VERSION = 2;
 export const MAX_TRAINING_CONFIG_BYTES = 450_000;
 
+export type TrainingRows = Record<string, Cell[][]>;
+
 export type TrainingDatabase = {
   names: Record<string, string>;
-  rows: Record<string, Cell[][]>;
+  rows: TrainingRows;
   dataVersion?: typeof TRAINING_DATA_VERSION;
 };
 
@@ -24,7 +26,7 @@ export function databaseIdentifier(config: TrainingDatabase, name: string) {
   return Object.hasOwn(config.names, name) ? config.names[name] : name;
 }
 
-export function parseTrainingDatabase(value: unknown): TrainingDatabase {
+export function parseTrainingDatabase(value: unknown, baseline = shopData): TrainingDatabase {
   if (!value || typeof value !== "object" || !("names" in value) || !("rows" in value)
       || !value.names || typeof value.names !== "object" || Array.isArray(value.names)
       || !value.rows || typeof value.rows !== "object" || Array.isArray(value.rows)
@@ -43,10 +45,23 @@ export function parseTrainingDatabase(value: unknown): TrainingDatabase {
     used.add(name);
   }
 
-  const rows: TrainingDatabase["rows"] = {};
   const current = "dataVersion" in value;
-  const baseline = current ? shopData : starterShopData;
-  for (const [key, entries] of Object.entries(value.rows)) {
+  const rows = parseTrainingRows(value.rows);
+  for (const [key, entries] of Object.entries(rows)) {
+    const original = current ? baseline[key] : baseline[key].slice(0, starterShopData[key].length);
+    if (JSON.stringify(entries) === JSON.stringify(original)) delete rows[key];
+  }
+
+  const config: TrainingDatabase = current ? { names, rows, dataVersion: TRAINING_DATA_VERSION } : { names, rows };
+  if (new TextEncoder().encode(JSON.stringify(config)).length > MAX_TRAINING_CONFIG_BYTES) {
+    throw new Error("Учебная база слишком большая. Сократите число строк или длину значений.");
+  }
+  return config;
+}
+
+function parseTrainingRows(value: object): TrainingRows {
+  const rows: TrainingRows = {};
+  for (const [key, entries] of Object.entries(value)) {
     const table = tables.find(item => item.name === key);
     if (!table || !Array.isArray(entries)) throw new Error(`Некорректные строки таблицы ${key}.`);
     const limit = maxTrainingRows(key);
@@ -70,47 +85,56 @@ export function parseTrainingDatabase(value: unknown): TrainingDatabase {
       if (ids.has(row[0])) throw new Error(`${key}: повторяется ID ${row[0]}.`);
       ids.add(row[0]);
     }
-    if (JSON.stringify(entries) !== JSON.stringify(baseline[key])) rows[key] = entries;
+    rows[key] = entries;
   }
-
-  const config: TrainingDatabase = current ? { names, rows, dataVersion: TRAINING_DATA_VERSION } : { names, rows };
-  if (new TextEncoder().encode(JSON.stringify(config)).length > MAX_TRAINING_CONFIG_BYTES) {
-    throw new Error("Учебная база слишком большая. Сократите число строк или длину значений.");
-  }
-  return config;
+  return rows;
 }
 
-function visibleRows(config: TrainingDatabase) {
+export function parseTrainingDataset(value: unknown): TrainingRows {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Некорректный исходный набор учебной базы.");
+  }
+  const rows = parseTrainingRows(value);
+  if (!tables.every(({ name }) => Object.hasOwn(rows, name))) {
+    throw new Error("В наборе учебных данных отсутствует таблица.");
+  }
+  return rows;
+}
+
+function visibleRows(config: TrainingDatabase, baseline: TrainingRows) {
   if (config.dataVersion === TRAINING_DATA_VERSION || !Object.keys(config.rows).length) {
-    return { ...shopData, ...config.rows };
+    return { ...baseline, ...config.rows };
   }
   // Unversioned publications replaced whole tables in the original small fixture.
   const visible: TrainingDatabase["rows"] = {};
   const generatedIds = new Map<string, Set<Cell>>();
   for (const { name } of tables) {
-    const original = config.rows[name] ?? starterShopData[name];
+    const starterCount = starterShopData[name].length;
+    const original = config.rows[name] ?? baseline[name].slice(0, starterCount);
     const reserved = new Set(original.map(row => row[0]));
     const references = referencesByTable.get(name) ?? [];
-    const generated = shopData[name].slice(starterShopData[name].length);
+    const generated = baseline[name].slice(starterCount);
     const extras = generated.filter(row => !reserved.has(row[0])
       && references.every(({ index, parent }) => generatedIds.get(parent)?.has(row[index])));
     generatedIds.set(name, new Set(extras.map(row => row[0])));
-    visible[name] = config.rows[name] || extras.length !== generated.length ? [...original, ...extras] : shopData[name];
+    visible[name] = config.rows[name] || extras.length !== generated.length ? [...original, ...extras] : baseline[name];
   }
   return visible;
 }
 
-export function trainingRows(config: TrainingDatabase, variant = 0) {
-  const visible = visibleRows(config);
+export function trainingRows(config: TrainingDatabase, variant = 0, datasets?: TrainingRows[]) {
+  const baseline = datasets?.[0] ?? shopData;
+  const visible = visibleRows(config, baseline);
   if (!variant) return visible;
-  const data = createShopData(variant);
-  if (!Object.keys(config.rows).length) return data;
+  const originalVariant = datasets?.[variant] ?? createShopData(variant);
+  if (!Object.keys(config.rows).length) return originalVariant;
 
+  const data = { ...originalVariant };
   const shift = datasetIdOffset(variant);
   for (const table of tables) {
     const custom = visible[table.name];
-    if (custom === shopData[table.name]) continue;
-    const original = new Map(shopData[table.name].map(row => [row[0], row]));
+    if (custom === baseline[table.name]) continue;
+    const original = new Map(baseline[table.name].map(row => [row[0], row]));
     const hidden = new Map(data[table.name].map(row => [Number(row[0]) - shift, row]));
     const customIds = new Set(custom.map(row => row[0]));
     const revised = custom.map(row => {
@@ -135,13 +159,16 @@ export function trainingRows(config: TrainingDatabase, variant = 0) {
     const base = new Map(visible[table.name].map(row => [Number(row[0]) + shift, row]));
     const references = tableReferences.map(({ index, parent }) =>
       ({ index, ids: new Set(data[parent].map(row => row[0])) }));
-    data[table.name] = data[table.name].filter(row => references.every(({ index, ids }) => {
-      if (ids.has(row[index])) return true;
+    data[table.name] = data[table.name].flatMap(row => {
+      if (references.every(({ index, ids }) => ids.has(row[index]))) return [row];
       const original = base.get(Number(row[0]));
-      if (!original) return false;
-      row[index] = Number(original[index]) + shift;
-      return true;
-    }));
+      if (!original) return [];
+      const revised = row.slice();
+      for (const { index, ids } of references) {
+        if (!ids.has(row[index])) revised[index] = Number(original[index]) + shift;
+      }
+      return [revised];
+    });
   }
   return data;
 }
@@ -160,7 +187,7 @@ export function trainingTables(config: TrainingDatabase) {
   }));
 }
 
-function renameText(text: string, config: TrainingDatabase) {
+export function renameText(text: string, config: TrainingDatabase) {
   return text.replace(/[a-z_][a-z0-9_]*/gi, word => databaseIdentifier(config, word));
 }
 

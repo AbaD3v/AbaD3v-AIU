@@ -10,7 +10,7 @@ import {
   Search,
   Table2,
 } from "lucide-react";
-import { trainingTables, trainingRows } from "@/app/lib/sql/training-database";
+import { trainingTables, trainingRows, type TrainingRows } from "@/app/lib/sql/training-database";
 import { DATASET_COUNT } from "@/app/lib/sql/schema";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { tasks, taskHref } from "@/app/lib/sql/course";
@@ -20,18 +20,21 @@ const pageSize = 50;
 
 export default function DatabasePage() {
   const name = useSiteNames();
-  const { config, status } = useTrainingDatabase();
+  const { baseline, config, status } = useTrainingDatabase();
   const tables = useMemo(() => trainingTables(config), [config]);
-  const shopData = useMemo(() => trainingRows(config), [config]);
+  const shopData = useMemo<TrainingRows>(() => status === "ready" || baseline
+    ? trainingRows(config, 0, baseline ? [baseline] : undefined)
+    : {}, [baseline, config, status]);
   const [selected, setSelected] = useState("products");
   const [tab, setTab] = useState("data");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const table = tables.find((item) => item.originalName === selected)!;
   const search = query.trim().toLocaleLowerCase("ru");
-  const rows = search ? shopData[selected].filter((row) =>
+  const tableRows = shopData[selected] ?? [];
+  const rows = search ? tableRows.filter((row) =>
     row.some((value) => String(value ?? "").toLocaleLowerCase("ru").includes(search)),
-  ) : shopData[selected];
+  ) : tableRows;
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, pages - 1);
   const rowOffset = currentPage * pageSize;
@@ -108,7 +111,7 @@ export default function DatabasePage() {
                   <strong>{item.name}</strong>
                   <small>{name(`table.${item.originalName}`)}</small>
                 </span>
-                <span>{shopData[item.originalName].length}</span>
+                <span>{shopData[item.originalName]?.length ?? 0}</span>
               </button>
             ))}
             <p>
@@ -154,7 +157,7 @@ export default function DatabasePage() {
             </div>
             <div className="table-search-row">
               <span>
-                {rows.length} из {shopData[selected].length} строк
+                {rows.length} из {tableRows.length} строк
               </span>
               <label className="search-input">
                 <Search size={15} />
@@ -209,7 +212,7 @@ export default function DatabasePage() {
                 <div>
                   <Table2 size={17} />
                   <strong>{name(`table.${item.originalName}`)}</strong>
-                  <span>{shopData[item.originalName].length}</span>
+                  <span>{shopData[item.originalName]?.length ?? 0}</span>
                 </div>
                 <p><code>{item.name}</code></p>
                 {item.fields.map((field) => (

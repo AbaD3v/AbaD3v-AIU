@@ -1,5 +1,5 @@
 import type { GradeResult, QueryResult, TrainingValidationSql } from "./engine";
-import type { TrainingDatabase } from "./training-database";
+import type { TrainingDatabase, TrainingRows } from "./training-database";
 
 export class SqlClient {
   private worker: Worker | null = null;
@@ -83,19 +83,20 @@ export class SqlClient {
     });
   }
 
-  async run(sql: string, database?: TrainingDatabase): Promise<QueryResult> {
+  async run(sql: string, database?: TrainingDatabase, baseline?: TrainingRows): Promise<QueryResult> {
     await this.init();
-    return this.send("run", { sql, database }) as Promise<QueryResult>;
+    return this.send("run", { sql, database, datasets: baseline ? [baseline] : undefined }) as Promise<QueryResult>;
   }
 
-  async grade(taskId: string, sql: string, database?: TrainingDatabase, referenceSql?: string): Promise<GradeResult> {
+  async grade(taskId: string, sql: string, database?: TrainingDatabase, referenceSql?: string,
+    datasets?: TrainingRows[]): Promise<GradeResult> {
     await this.init();
-    return this.send("grade", { taskId, sql, database, referenceSql }) as Promise<GradeResult>;
+    return this.send("grade", { taskId, sql, database, referenceSql, datasets }) as Promise<GradeResult>;
   }
 
-  async validateDatabase(database: TrainingDatabase, lessonSql?: TrainingValidationSql) {
+  async validateDatabase(database: TrainingDatabase, lessonSql?: TrainingValidationSql, datasets?: TrainingRows[]) {
     await this.init();
-    await this.send("validate-database", { database, lessonSql }, 15000);
+    await this.send("validate-database", { database, lessonSql, datasets }, 15000);
   }
 
   destroy(message = "Выполнение отменено.") {
