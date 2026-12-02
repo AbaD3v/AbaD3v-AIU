@@ -38,11 +38,14 @@ jobs:
       - name: Verify guest SQL and saved progress
         id: student
         run: npm run test:e2e
+      - name: Verify SQL assistant with mocked Supabase
+        id: assistant
+        run: npm run test:e2e:assistant
       - name: Upload browser trace on failure
-        if: failure() && steps.student.outcome == 'failure'
+        if: failure() && (steps.student.outcome == 'failure' || steps.assistant.outcome == 'failure')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: student-flow-trace
+          name: browser-test-trace
           path: test-results/**/trace.zip
           if-no-files-found: ignore
           retention-days: 7

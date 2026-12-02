@@ -1,4 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
+import {
+  MAX_ASSISTANT_FEEDBACK_LENGTH,
+  MAX_ASSISTANT_QUESTION_LENGTH,
+  MAX_ASSISTANT_TASK_TEXT_LENGTH,
+  MAX_ASSISTANT_TOPIC_LENGTH,
+  MAX_QUIZ_GENERATION_COUNT,
+  MAX_QUIZ_REVIEW_ITEM_LENGTH,
+  QUIZ_REVIEW_FOCUS_COUNT,
+} from "../_shared/sql-assistant-limits.mjs";
 
 type Difficulty = "easy" | "medium" | "hard";
 type Task = { taskId: string; taskText: string; schema: string };
@@ -23,7 +32,6 @@ const groqUrl = "https://api.groq.com/openai/v1/chat/completions";
 const supabaseTimeoutMs = 5000;
 const maxRequestBytes = 128 * 1024;
 const maxResponseBytes = 256 * 1024;
-const maxQuizCount = 10;
 const maxMistakes = 100;
 const maxSchemaLength = 12000;
 const identifier = /^[a-z_][a-z0-9_]{0,47}$/i;
@@ -106,7 +114,7 @@ function studentSchema(context: Record<string, unknown>) {
 }
 
 function task(context: Record<string, unknown>, schema = field(context, "schema", maxSchemaLength)): Task {
-  return { taskId: taskId(context), taskText: field(context, "taskText", 6000), schema };
+  return { taskId: taskId(context), taskText: field(context, "taskText", MAX_ASSISTANT_TASK_TEXT_LENGTH), schema };
 }
 
 function topic(context: Record<string, unknown>): Omit<Topic, "schema"> {
@@ -114,7 +122,7 @@ function topic(context: Record<string, unknown>): Omit<Topic, "schema"> {
   if (difficulty !== "easy" && difficulty !== "medium" && difficulty !== "hard") {
     invalid("difficulty", "допустимы easy, medium и hard");
   }
-  return { topic: field(context, "topic", 300), difficulty };
+  return { topic: field(context, "topic", MAX_ASSISTANT_TOPIC_LENGTH), difficulty };
 }
 
 function parseRequest(value: unknown): AssistantRequest {
@@ -123,9 +131,17 @@ function parseRequest(value: unknown): AssistantRequest {
   const mode = input?.mode;
   switch (mode) {
     case "explain-error":
-      return { mode, context: { ...task(context, studentSchema(context)), sql: field(context, "sql", 20000), feedback: field(context, "feedback", 4000) } };
+      return { mode, context: {
+        ...task(context, studentSchema(context)),
+        sql: field(context, "sql", 20000),
+        feedback: field(context, "feedback", MAX_ASSISTANT_FEEDBACK_LENGTH),
+      } };
     case "ask":
-      return { mode, context: { ...task(context, studentSchema(context)), sql: field(context, "sql", 20000, true), question: field(context, "question", 2000) } };
+      return { mode, context: {
+        ...task(context, studentSchema(context)),
+        sql: field(context, "sql", 20000, true),
+        question: field(context, "question", MAX_ASSISTANT_QUESTION_LENGTH),
+      } };
     case "review-quiz": {
       const mistakes = context.mistakes;
       if (!Array.isArray(mistakes) || mistakes.length < 1 || mistakes.length > maxMistakes) {
@@ -135,14 +151,18 @@ function parseRequest(value: unknown): AssistantRequest {
         taskId: taskId(context),
         mistakes: mistakes.map((value: unknown) => {
           const item = record(value) ?? invalid("mistakes", "каждая ошибка должна быть объектом");
-          return { question: field(item, "question", 1600), given: field(item, "given", 1600), correct: field(item, "correct", 1600) };
+          return {
+            question: field(item, "question", MAX_QUIZ_REVIEW_ITEM_LENGTH),
+            given: field(item, "given", MAX_QUIZ_REVIEW_ITEM_LENGTH),
+            correct: field(item, "correct", MAX_QUIZ_REVIEW_ITEM_LENGTH),
+          };
         }),
       } };
     }
     case "generate-quiz": {
       const count = context.count;
-      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > maxQuizCount) {
-        invalid("count", `ожидается целое число от 1 до ${maxQuizCount}`);
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_QUIZ_GENERATION_COUNT) {
+        invalid("count", `ожидается целое число от 1 до ${MAX_QUIZ_GENERATION_COUNT}`);
       }
       return { mode, context: { ...task(context), ...topic(context), count } };
     }
@@ -156,7 +176,7 @@ function parseRequest(value: unknown): AssistantRequest {
 const promptByMode: Record<AssistantRequest["mode"], string> = {
   "explain-error": "Объясни самую вероятную причину сообщения проверки на примере запроса ученика.",
   ask: "Ответь на вопрос в контексте задачи и текущего запроса. Если вопрос не относится к SQL или этой задаче, кратко предложи вернуться к задаче.",
-  "review-quiz": "Разбери до трёх основных ошибок в завершённом тесте. Объясни различие между выбранным и правильным ответом.",
+  "review-quiz": `Разбери до ${QUIZ_REVIEW_FOCUS_COUNT} основных ошибок в завершённом тесте. Объясни различие между выбранным и правильным ответом.`,
   "generate-quiz": 'Создай ровно count разных вопросов по теме и уровню. У каждого четыре разных варианта, ровно один правильный. Верни JSON {"questions":[{"prompt":"...","options":["..."],"correctIndex":0,"explanation":"..."}]}. Индекс начинается с нуля. Дай короткое объяснение.',
   "generate-exercise": 'Составь одно самодостаточное упражнение по теме и уровню. Укажи нужные столбцы результата и порядок, если он важен. Дай 2–4 подсказки от общей к конкретной. solutionSql — один запрос SQLite на чтение, без Markdown. Верни JSON {"statement":"...","hints":["..."],"solutionSql":"...","explanation":"..."}.',
 };

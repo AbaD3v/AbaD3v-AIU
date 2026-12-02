@@ -48,7 +48,7 @@ if (!error) {
 
 ## Проверка
 
-Тесты обработчика подменяют ответы Supabase и Groq. Для них не требуются секреты.
+Тесты обработчика входят в `npm test` и подменяют ответы Supabase и Groq. Для них не требуются секреты. Для проверки в среде Edge Function можно запустить те же тесты через Deno.
 
 ```sh
 deno check --config supabase/functions/sql-assistant/deno.json supabase/functions/sql-assistant/index.ts

@@ -8,6 +8,8 @@ import { SqlClient } from "@/app/lib/sql/client";
 import type { Task } from "@/app/lib/sql/course";
 import { MAX_QUERY_LENGTH } from "@/app/lib/sql/engine";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
+import { cloudEnabled } from "@/app/lib/supabase/client";
+import { MAX_ASSISTANT_TOPIC_LENGTH } from "@/supabase/functions/_shared/sql-assistant-limits.mjs";
 import styles from "./practice-content-editor.module.css";
 
 const difficultyByTask: Record<Task["difficulty"], GenerationDifficulty> = {
@@ -70,13 +72,18 @@ export default function ExerciseGenerator({ initialTopic, taskDifficulty }: {
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!databaseReady || generationRequest.current || checking || !topic.trim()) return;
+    const requestedTopic = topic.trim();
+    if (!databaseReady || generationRequest.current || checking || !requestedTopic) return;
+    if (requestedTopic.length > MAX_ASSISTANT_TOPIC_LENGTH) {
+      setGenerationError(`Введите тему длиной до ${MAX_ASSISTANT_TOPIC_LENGTH} символов.`);
+      return;
+    }
     const request = new AbortController();
     generationRequest.current = request;
     setGenerating(true);
     setGenerationError("");
     try {
-      const next = await generateExercise({ topic: topic.trim(), difficulty, schema: getAdminGenerationSchema(config) }, request.signal);
+      const next = await generateExercise({ topic: requestedTopic, difficulty, schema: getAdminGenerationSchema(config) }, request.signal);
       if (request.signal.aborted) return;
       cancelCheck();
       setCopyStatus(null);
@@ -144,12 +151,13 @@ export default function ExerciseGenerator({ initialTopic, taskDifficulty }: {
       </button>
       {open && (
         <Modal title="Черновик упражнения" onClose={close}>
-          <div className={styles.exercise}>
+          {!cloudEnabled && <p>В локальном деморежиме генерация упражнений недоступна.</p>}
+          {cloudEnabled && <div className={styles.exercise}>
             <form className={styles.generationForm} onSubmit={generate}>
               <div className={styles.generationFields}>
                 <div className={styles.field}>
                   <label htmlFor={`${id}-topic`}>Тема</label>
-                  <input id={`${id}-topic`} value={topic} required disabled={generating}
+                  <input id={`${id}-topic`} value={topic} required disabled={generating} maxLength={MAX_ASSISTANT_TOPIC_LENGTH}
                     onChange={(event) => { setTopic(event.target.value); setGenerationError(""); }} />
                 </div>
                 <div className={styles.field}>
@@ -224,7 +232,7 @@ export default function ExerciseGenerator({ initialTopic, taskDifficulty }: {
                 )}
               </section>
             )}
-          </div>
+          </div>}
         </Modal>
       )}
     </>

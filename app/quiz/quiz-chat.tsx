@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import AssistantResponse from "@/app/components/sql/assistant-response";
 import { useSqlAssistant } from "@/app/lib/sql/assistant";
+import { cloudEnabled } from "@/app/lib/supabase/client";
+import { MAX_QUIZ_REVIEW_ITEM_LENGTH, QUIZ_REVIEW_FOCUS_COUNT } from "@/supabase/functions/_shared/sql-assistant-limits.mjs";
 import { getTask, taskHref } from "../lib/sql/course";
 import { refreshCloudQuestions, useQuizLoadStatus, useQuizQuestions, type QuizQuestion } from "../lib/sql/quiz";
 import { useAccounts } from "../lib/accounts/store";
@@ -193,6 +195,7 @@ function QuizMistakeAssistant({ taskId, mistakes }: {
 }) {
   const { active, ready } = useAccounts();
   const assistant = useSqlAssistant();
+  if (!cloudEnabled) return <p className={styles.assistantInvite}>ИИ-помощник недоступен в локальном деморежиме.</p>;
   if (!ready) return null;
   if (!active) return (
     <p className={styles.assistantInvite}>
@@ -205,10 +208,10 @@ function QuizMistakeAssistant({ taskId, mistakes }: {
       mode: "review-quiz",
       context: {
         taskId,
-        mistakes: mistakes.map(({ question, answer }) => ({
-          question: question.prompt,
-          given: question.options[answer],
-          correct: question.options[question.correctIndex],
+        mistakes: mistakes.slice(0, QUIZ_REVIEW_FOCUS_COUNT).map(({ question, answer }) => ({
+          question: question.prompt.slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
+          given: question.options[answer].slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
+          correct: question.options[question.correctIndex].slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
         })),
       },
     });

@@ -1,5 +1,5 @@
 import { lessonFieldKey } from "@/app/lib/site-names/practice-lesson";
-import { useSiteNames } from "@/app/lib/site-names/store";
+import { refreshCloudNames, useNamesLoadStatus, useSiteNames } from "@/app/lib/site-names/store";
 import {
   generateQuiz,
   generationDifficulties,
@@ -10,6 +10,12 @@ import {
 import type { Task } from "@/app/lib/sql/course";
 import { trainingTask, type TrainingDatabase } from "@/app/lib/sql/training-database";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
+import { cloudEnabled } from "@/app/lib/supabase/client";
+import {
+  MAX_ASSISTANT_TASK_TEXT_LENGTH,
+  MAX_ASSISTANT_TOPIC_LENGTH,
+  MAX_QUIZ_GENERATION_COUNT,
+} from "@/supabase/functions/_shared/sql-assistant-limits.mjs";
 import { useEffect, useId, useRef, useState } from "react";
 import QuizQuestionFields from "./quiz-question-fields";
 import styles from "./quiz-editor.module.css";
@@ -20,6 +26,18 @@ type Candidate = {
   selected: boolean;
 };
 
+function quizTaskText(title: string, { requirement, description, theory }: Task) {
+  if (requirement.length > MAX_ASSISTANT_TASK_TEXT_LENGTH) {
+    throw new Error("Условие слишком длинное для генерации вопросов. Сократите его в материалах задания.");
+  }
+  const titleBudget = Math.max(0, MAX_ASSISTANT_TASK_TEXT_LENGTH - requirement.length - 1);
+  let text = [title.slice(0, titleBudget), requirement].filter(Boolean).join("\n");
+  for (const detail of [description, theory]) {
+    if (text.length + 1 + detail.length <= MAX_ASSISTANT_TASK_TEXT_LENGTH) text += `\n${detail}`;
+  }
+  return text;
+}
+
 export default function QuizGeneration({ task, saving, canEdit, onAppend }: {
   task: Task;
   saving: boolean;
@@ -27,37 +45,54 @@ export default function QuizGeneration({ task, saving, canEdit, onAppend }: {
   onAppend: (questions: GeneratedQuizQuestion[]) => void;
 }) {
   const database = useTrainingDatabase();
+  const namesStatus = useNamesLoadStatus();
   return (
     <div id="quiz-generation" className={styles.generation}>
       <h3>Генерация вопросов</h3>
-      {database.status === "loading" && <p role="status">Загружаем учебную базу…</p>}
-      {database.status === "error" && (
-        <div className={styles.problem} role="alert">
-          <p>Не удалось загрузить учебную базу.</p>
-          <button type="button" className="button button-secondary" onClick={() => void reloadTrainingDatabase()}>
-            Повторить загрузку
-          </button>
-        </div>
-      )}
-      {database.status === "ready" && (
-        <GenerationForm key={database.revision ?? "default"} task={task} config={database.config}
-          saving={saving} canEdit={canEdit} onAppend={onAppend} />
+      {!cloudEnabled ? <p>В локальном деморежиме генерация вопросов недоступна.</p> : (
+        <>
+          {database.status === "loading" && <p role="status">Загружаем учебную базу…</p>}
+          {database.status === "error" && (
+            <div className={styles.problem} role="alert">
+              <p>Не удалось загрузить учебную базу.</p>
+              <button type="button" className="button button-secondary" onClick={() => void reloadTrainingDatabase()}>
+                Повторить загрузку базы
+              </button>
+            </div>
+          )}
+          {namesStatus === "loading" && <p role="status">Загружаем материалы задания…</p>}
+          {namesStatus === "error" && (
+            <div className={styles.problem} role="alert">
+              <p>Не удалось загрузить материалы задания.</p>
+              <button type="button" className="button button-secondary" onClick={() => void refreshCloudNames()}>
+                Повторить загрузку материалов
+              </button>
+            </div>
+          )}
+          {database.status === "ready" && (
+            <GenerationForm key={database.revision ?? "default"} task={task} config={database.config}
+              saving={saving} canEdit={canEdit} contextReady={namesStatus === "ready"} onAppend={onAppend} />
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function GenerationForm({ task, config, saving, canEdit, onAppend }: {
+function GenerationForm({ task, config, saving, canEdit, contextReady, onAppend }: {
   task: Task;
   config: TrainingDatabase;
   saving: boolean;
   canEdit: boolean;
+  contextReady: boolean;
   onAppend: (questions: GeneratedQuizQuestion[]) => void;
 }) {
   const name = useSiteNames();
   const prefix = useId();
-  const topics = task.tags.map((_, index) => name(lessonFieldKey(task.id, `tag.${index + 1}`)));
-  const [topic, setTopic] = useState(topics[0] ?? "");
+  const topics = task.tags.map((_, index) => name(lessonFieldKey(task.id, `tag.${index + 1}`)))
+    .filter((topic) => topic.length <= MAX_ASSISTANT_TOPIC_LENGTH);
+  const [topicInput, setTopicInput] = useState<string | null>(null);
+  const topic = topicInput ?? topics[0] ?? "";
   const [difficulty, setDifficulty] = useState<GenerationDifficulty>("easy");
   const [count, setCount] = useState("3");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -67,14 +102,20 @@ function GenerationForm({ task, config, saving, canEdit, onAppend }: {
   const [notice, setNotice] = useState("");
   const request = useRef<AbortController | null>(null);
   const selected = candidates.filter((candidate) => candidate.selected);
+  const generationDisabled = loading || saving || !canEdit || !contextReady;
 
   useEffect(() => () => request.current?.abort(), []);
 
   async function generate() {
-    if (request.current || saving || !canEdit) return;
+    if (request.current || generationDisabled) return;
     const questionCount = Number(count);
-    if (!topic.trim() || !Number.isSafeInteger(questionCount) || questionCount < 1) {
-      setRequestError("Введите тему и укажите целое положительное количество вопросов.");
+    const requestedTopic = topic.trim();
+    if (!requestedTopic || requestedTopic.length > MAX_ASSISTANT_TOPIC_LENGTH) {
+      setRequestError(`Введите тему длиной до ${MAX_ASSISTANT_TOPIC_LENGTH} символов.`);
+      return;
+    }
+    if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > MAX_QUIZ_GENERATION_COUNT) {
+      setRequestError(`Укажите от 1 до ${MAX_QUIZ_GENERATION_COUNT} вопросов.`);
       return;
     }
 
@@ -93,9 +134,9 @@ function GenerationForm({ task, config, saving, canEdit, onAppend }: {
       }, config);
       const questions = await generateQuiz({
         taskId: task.id,
-        taskText: [name(`task.${task.id}`), lesson.description, lesson.requirement, lesson.theory].join("\n"),
+        taskText: quizTaskText(name(`task.${task.id}`), lesson),
         schema: getAdminGenerationSchema(config),
-        topic: topic.trim(),
+        topic: requestedTopic,
         difficulty,
         count: questionCount,
       }, pending.signal);
@@ -133,29 +174,30 @@ function GenerationForm({ task, config, saving, canEdit, onAppend }: {
   return (
     <>
       <form className={styles.generationForm} onSubmit={(event) => { event.preventDefault(); void generate(); }}>
-        <fieldset className={styles.generationInputs} disabled={loading || saving || !canEdit}>
+        <fieldset className={styles.generationInputs} disabled={generationDisabled}>
           <label className={styles.field}>
             Тема
-            <input value={topic} onChange={(event) => setTopic(event.target.value)}
-              list={`${prefix}-topics`} required />
+            <input value={topic} onChange={(event) => setTopicInput(event.target.value)}
+              list={`${prefix}-topics`} maxLength={MAX_ASSISTANT_TOPIC_LENGTH} required />
             <datalist id={`${prefix}-topics`}>
               {[...new Set(topics)].map((item) => <option key={item} value={item} />)}
             </datalist>
           </label>
-          <label className={styles.field}>
-            Сложность
-            <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as GenerationDifficulty)}>
+          <div className={styles.field}>
+            <label htmlFor={`${prefix}-difficulty`}>Сложность</label>
+            <select id={`${prefix}-difficulty`} value={difficulty}
+              onChange={(event) => setDifficulty(event.target.value as GenerationDifficulty)}>
               {generationDifficulties.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select>
-          </label>
+          </div>
           <label className={styles.field}>
             Количество вопросов
             <input type="number" value={count} onChange={(event) => setCount(event.target.value)}
-              min={1} step={1} required />
+              min={1} max={MAX_QUIZ_GENERATION_COUNT} step={1} required />
           </label>
         </fieldset>
         <div className={styles.actions}>
-          <button type="submit" className="button button-secondary" disabled={loading || saving || !canEdit}>
+          <button type="submit" className="button button-secondary" disabled={generationDisabled}>
             {requestError ? "Повторить" : candidates.length ? "Сгенерировать заново" : "Сгенерировать"}
           </button>
           {loading && <p role="status">Генерируем вопросы…</p>}

@@ -52,6 +52,7 @@ import { DataTable, DatabaseBadge, Modal, downloadText } from "./ui";
 import RestoreQuery from "./restore-query";
 import { useQuizQuestions } from "@/app/lib/sql/quiz";
 import { formatCheckFeedback } from "@/app/lib/sql/check-feedback";
+import { MAX_ASSISTANT_FEEDBACK_LENGTH, MAX_ASSISTANT_TASK_TEXT_LENGTH } from "@/supabase/functions/_shared/sql-assistant-limits.mjs";
 import quizEntryStyles from "./workspace-quiz-entry.module.css";
 import contentStyles from "./workspace-content.module.css";
 import WorkspaceAssistant, { type FailedSqlAttempt } from "./workspace-assistant";
@@ -104,9 +105,12 @@ export default function Workspace({ taskId }: { taskId: string }) {
   const storedDraft = state.drafts[taskId];
   const code = storedDraft === undefined || storedDraft === originalTask.starter
     ? starter : storedDraft;
+  const assistantRequirement = task.requirement.trim().slice(0, MAX_ASSISTANT_TASK_TEXT_LENGTH);
+  const descriptionBudget = MAX_ASSISTANT_TASK_TEXT_LENGTH - (assistantRequirement ? assistantRequirement.length + 2 : 0);
+  const assistantDescription = task.description.trim().slice(0, Math.max(0, descriptionBudget)).trimEnd();
   const sqlContext = {
     taskId,
-    taskText: `${task.description}\n\n${task.requirement}`,
+    taskText: [assistantDescription, assistantRequirement].filter(Boolean).join("\n\n"),
     schema: sqlSchema,
     sql: code,
   };
@@ -152,7 +156,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
     return () => {
       current = false;
       alive.current = false;
-      requestId.current++;
+      requestId.current += 1;
       client.destroy();
     };
   }, [client]);
@@ -176,7 +180,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
       setFailedAttempt({
         accountId: accounts.active?.id,
         hasPublishedText: namesStatus === "ready",
-        context: { ...sqlContext, feedback },
+        context: { ...sqlContext, feedback: feedback.trim().slice(0, MAX_ASSISTANT_FEEDBACK_LENGTH) },
       });
     }
     busyRef.current = true;
