@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { practiceAccountHref } from "@/app/lib/accounts/registration";
 import { taskHref } from "@/app/lib/sql/course";
-import { useSqlAssistant, type SqlAssistantRequest } from "@/app/lib/sql/assistant";
-import AssistantResponse from "./assistant-response";
+import { useSqlAssistantThread, type SqlAssistantRequest, type SqlAssistantTurn } from "@/app/lib/sql/assistant";
+import { AssistantAnswer } from "./assistant-response";
 import styles from "./workspace-assistant.module.css";
 
 type ExplainContext = Extract<SqlAssistantRequest, { mode: "explain-error" }>["context"];
@@ -22,13 +22,54 @@ type Props = {
 };
 
 export default function WorkspaceAssistant({
-  context, failure, signedIn, sessionReady, contextStatus, onReloadContext,
+  signedIn, sessionReady, ...chatProps
 }: Props) {
+  const assistant = useSqlAssistantThread(chatProps.context.taskId);
+
+  return (
+    <aside className={styles.panel} aria-labelledby="sql-assistant-heading">
+      <h2 id="sql-assistant-heading" className={styles.heading}>
+        <MessageCircle size={18} aria-hidden="true" />Помощник по SQL
+      </h2>
+      {!sessionReady ? <p role="status">Проверяем вход…</p> : !signedIn ? (
+        <>
+          <p>Войдите, чтобы задать вопрос или разобрать ошибку с ИИ.</p>
+          <Link className="button button-secondary" href={practiceAccountHref(taskHref(chatProps.context.taskId))}>
+            Войти
+          </Link>
+        </>
+      ) : <Conversation key={assistant.scopeKey} assistant={assistant} {...chatProps} />}
+    </aside>
+  );
+}
+
+function Conversation({
+  assistant, context, failure, contextStatus, onReloadContext,
+}: Omit<Props, "signedIn" | "sessionReady"> & { assistant: ReturnType<typeof useSqlAssistantThread> }) {
   const [question, setQuestion] = useState("");
-  const assistant = useSqlAssistant(context.taskId);
-  const pending = assistant.status === "loading";
-  const request = assistant.request;
-  const submitted = request && request.mode !== "review-quiz" ? request : null;
+  const feed = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const followLatest = useRef(true);
+  const { pending, turns } = assistant;
+  const canSend = !pending && contextStatus === "ready" && Boolean(question.trim());
+
+  useLayoutEffect(() => {
+    const textarea = input.current;
+    if (!textarea) return;
+    textarea.style.height = "0px";
+    textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+  }, [question]);
+
+  useLayoutEffect(() => {
+    if (feed.current && followLatest.current) feed.current.scrollTop = feed.current.scrollHeight;
+  }, [turns]);
+
+  function submitQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (canSend && assistant.send({ mode: "ask", context: { ...context, question: question.trim() } })) {
+      setQuestion("");
+    }
+  }
 
   function explain() {
     if (!failure || pending || (!failure.hasPublishedText && contextStatus !== "ready")) return;
@@ -40,61 +81,83 @@ export default function WorkspaceAssistant({
   }
 
   return (
-    <aside className={styles.panel} aria-labelledby="sql-assistant-heading">
-      <h2 id="sql-assistant-heading" className={styles.heading}>
-        <MessageCircle size={18} aria-hidden="true" />Помощник по SQL
-      </h2>
-      {!sessionReady ? <p role="status">Проверяем вход…</p> : !signedIn ? (
-        <>
-          <p>Войдите, чтобы задать вопрос или разобрать ошибку с ИИ.</p>
-          <Link className="button button-secondary" href={practiceAccountHref(taskHref(context.taskId))}>
-            Войти
-          </Link>
-        </>
-      ) : (
-        <>
-          {failure && (
-            <div>
-              <button type="button" className="button button-secondary" onClick={explain}
-                disabled={pending || (!failure.hasPublishedText && contextStatus !== "ready")}>
-                Объяснить ошибку
-              </button>
-              {failure.context.sql !== context.sql && <p className={styles.edited}>
-                Черновик изменён. Разбор относится к запросу из неудачной попытки.
-              </p>}
-            </div>
-          )}
-          <form className={styles.form} onSubmit={(event) => {
-            event.preventDefault();
-            if (question.trim() && !pending && contextStatus === "ready") {
-              assistant.send({ mode: "ask", context: { ...context, question: question.trim() } });
-            }
-          }}>
-            <label htmlFor="sql-assistant-question">Задать вопрос</label>
-            <textarea id="sql-assistant-question" rows={3} value={question}
-              onChange={(event) => setQuestion(event.target.value)} />
-            <button className="button button-primary" type="submit"
-              disabled={pending || !question.trim() || contextStatus !== "ready"}>
-              <Send size={14} aria-hidden="true" />Отправить
-            </button>
-          </form>
-          {contextStatus === "loading" && <p role="status">Загружаем условие и схему задания…</p>}
-          {contextStatus === "error" && (
-            <div role="alert">
-              <p>Не удалось загрузить материалы задания.</p>
-              <button type="button" className="text-link" onClick={onReloadContext}>Повторить загрузку</button>
-            </div>
-          )}
-          {submitted && (
-            <details className={styles.source}>
-              <summary>{submitted.mode === "ask" ? "Отправленный вопрос и SQL" : "SQL из неудачной попытки"}</summary>
-              {submitted.mode === "ask" && <p>{submitted.context.question}</p>}
-              <pre>{submitted.context.sql}</pre>
-            </details>
-          )}
-          <AssistantResponse assistant={assistant} />
-        </>
+    <>
+      {failure && (
+        <div className={styles.explain}>
+          <button type="button" className="button button-secondary" onClick={explain}
+            disabled={pending || (!failure.hasPublishedText && contextStatus !== "ready")}>
+            Объяснить ошибку
+          </button>
+          {failure.context.sql !== context.sql && <p className={styles.edited}>
+            Черновик изменён. Разбор относится к запросу из неудачной попытки.
+          </p>}
+        </div>
       )}
-    </aside>
+      {contextStatus === "loading" && <p className={styles.contextNotice} role="status">Загружаем условие и схему задания…</p>}
+      {contextStatus === "error" && (
+        <div className={styles.contextNotice} role="alert">
+          <p>Не удалось загрузить материалы задания.</p>
+          <button type="button" className="text-link" onClick={onReloadContext}>Повторить загрузку</button>
+        </div>
+      )}
+      <div className={styles.feed} ref={feed} role="log" aria-label="Переписка с помощником"
+        aria-relevant="additions text" tabIndex={0} onScroll={({ currentTarget }) => {
+          const { scrollHeight, clientHeight, scrollTop } = currentTarget;
+          followLatest.current = scrollHeight - clientHeight - scrollTop <= 2;
+        }}>
+        {turns.length ? (
+          <ol className={styles.messages} role="list">
+            {turns.map((turn) => <ConversationTurn key={turn.id} turn={turn} pending={pending} onRetry={assistant.retry} />)}
+          </ol>
+        ) : <p className={styles.empty}>Задайте вопрос о текущем задании.</p>}
+      </div>
+      <form className={styles.composer} onSubmit={submitQuestion}>
+        <label htmlFor="sql-assistant-question">Задать вопрос</label>
+        <textarea id="sql-assistant-question" ref={input} rows={1} maxLength={2000} value={question}
+          enterKeyHint="send" onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (canSend) event.currentTarget.form?.requestSubmit();
+          }} />
+        <button className="button button-primary" type="submit" disabled={!canSend}>
+          <Send size={14} aria-hidden="true" />Отправить
+        </button>
+      </form>
+    </>
+  );
+}
+
+function ConversationTurn({ turn, pending, onRetry }: {
+  turn: SqlAssistantTurn;
+  pending: boolean;
+  onRetry: (turnId: string) => void;
+}) {
+  const { request, status, text } = turn;
+  const isQuestion = request.mode === "ask";
+  return (
+    <li className={styles.turn}>
+      <div className={`${styles.message} ${styles.student}`}>
+        <span className={styles.author}>Вы</span>
+        <p>{isQuestion ? request.context.question : "Объясни ошибку в запросе"}</p>
+      </div>
+      <div className={`${styles.message} ${styles.assistant}${status === "error" ? ` ${styles.error}` : ""}`}>
+        <span className={styles.author}>Помощник</span>
+        {status === "loading" ? <p className={styles.pending}>Готовим ответ…</p> : status === "error" ? (
+          <>
+            <p role="alert">{text}</p>
+            <button type="button" className="button button-secondary" disabled={pending} onClick={() => onRetry(turn.id)}>
+              Повторить запрос
+            </button>
+          </>
+        ) : <AssistantAnswer text={text} />}
+        {request.context.sql.trim() && (
+          <details className={styles.source}>
+            <summary>{isQuestion ? "SQL на момент вопроса" : "SQL из неудачной попытки"}</summary>
+            <pre>{request.context.sql}</pre>
+          </details>
+        )}
+      </div>
+    </li>
   );
 }
