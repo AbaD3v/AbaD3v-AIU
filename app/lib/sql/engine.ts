@@ -1,6 +1,6 @@
 import type { Database, SqlJsStatic } from "sql.js";
 import { checkFeedbackNames, formatCheckFeedback, type CheckFeedback } from "./check-feedback";
-import { schemaSql, tables, type Cell } from "./schema";
+import { DATASET_COUNT, schemaSql, tables, type Cell } from "./schema";
 import { getTask, tasks } from "./course";
 import {
   databaseIdentifier,
@@ -34,6 +34,7 @@ export function buildDatabase(
   try {
     db.run("PRAGMA foreign_keys = ON;");
     db.run(trainingSql(schemaSql, config));
+    db.run("BEGIN;");
     const data = trainingRows(config, variant);
     for (const table of tables) {
       const statement = db.prepare(
@@ -47,6 +48,7 @@ export function buildDatabase(
         statement.free();
       }
     }
+    db.run("COMMIT;");
     db.run("PRAGMA query_only = ON;");
     return db;
   } catch (error) {
@@ -56,22 +58,23 @@ export function buildDatabase(
 }
 
 export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatabase) {
-  for (let variant = 0; variant < 3; variant++) {
+  const renamed = Object.keys(config.names).length > 0;
+  for (let variant = 0; variant < DATASET_COUNT; variant++) {
     const db = buildDatabase(SQL, variant, config);
     try {
-      const original = buildDatabase(SQL, variant, { names: {}, rows: config.rows });
+      const original = renamed ? buildDatabase(SQL, variant, { ...config, names: {} }) : db;
       try {
         for (const task of tasks) {
           for (const sql of [task.solution, task.example]) {
             const expected = executeQuery(original, sql);
-            const actual = executeQuery(db, trainingSql(sql, config));
+            const actual = renamed ? executeQuery(db, trainingSql(sql, config)) : expected;
             if (!compareResults(actual, expected, task.ordered).passed) {
               throw new Error(`Проверьте имена в задании «${task.title}».`);
             }
           }
         }
       } finally {
-        original.close();
+        if (renamed) original.close();
       }
     } finally {
       db.close();
@@ -181,15 +184,16 @@ export function gradeQuery(
   const checks: Check[] = [];
   let result: QueryResult | undefined;
   const labels = ["Учебная база", "Другие данные", "Граничные случаи"];
-  for (let variant = 0; variant < 3; variant++) {
+  const solution = trainingSql(task.solution, config);
+  for (let variant = 0; variant < DATASET_COUNT; variant++) {
     const db = buildDatabase(SQL, variant, config);
     try {
       const actual = executeQuery(db, sql);
-      const expected = executeQuery(db, trainingSql(task.solution, config));
+      const expected = executeQuery(db, solution);
       if (variant === 0) result = actual;
       const outcome = compareResults(actual, expected, task.ordered);
       checks.push({
-        label: labels[variant],
+        label: labels[variant] ?? `Дополнительный набор ${variant}`,
         ...(variant === 0 || outcome.passed ? outcome : comparison(false, "practice.feedbackOtherData")),
       });
     } finally {

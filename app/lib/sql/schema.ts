@@ -1,3 +1,7 @@
+import { appendShopRows } from "./shop-data";
+
+export { DATASET_COUNT } from "./shop-data";
+
 export type Cell = string | number | null;
 export type Field = {
   name: string;
@@ -157,8 +161,7 @@ export const schemaSql = [
   "CREATE TABLE payments (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), amount REAL NOT NULL, status TEXT NOT NULL, paid_at TEXT NOT NULL);",
 ].join("\n");
 
-export function createShopData(variant = 0): Record<string, Cell[][]> {
-  const shift = variant * 100;
+function createStarterRows(variant: number): Record<string, Cell[][]> {
   const products: Cell[][] = [
     [1, "Беспроводная мышь", "Аксессуары", 35, 42, 1],
     [2, "Механическая клавиатура", "Аксессуары", 120, 18, 1],
@@ -182,13 +185,11 @@ export function createShopData(variant = 0): Record<string, Cell[][]> {
   }
   if (variant === 2) {
     products[0][3] = 135;
+    products[5][1] = products[3][1];
+    products[5][2] = products[3][2];
     products[6][3] = 100;
     products[8][5] = 0;
     products[11][3] = 320;
-    products.push(
-      [13, "Наушники Studio", "Аудио", 85, 0, 1],
-      [14, "Зарядная станция", "Аксессуары", 320, 4, 1],
-    );
   }
   const customers: Cell[][] = [
     [1, "Анна Смирнова", "Москва", "2025-12-03"],
@@ -207,7 +208,8 @@ export function createShopData(variant = 0): Record<string, Cell[][]> {
     customers[9][2] = "Казань";
   }
   if (variant === 2) {
-    customers.push([11, "Анна Смирнова", "Омск", "2026-03-02"]);
+    customers[9][1] = customers[0][1];
+    customers[9][2] = "Омск";
   }
   const orders: Cell[][] = [
     [1, 1, "2026-01-05", "completed"],
@@ -276,7 +278,6 @@ export function createShopData(variant = 0): Record<string, Cell[][]> {
   if (variant === 2) {
     items[2][3] = 2;
     items[17][4] = 90;
-    items.push([28, 17, 13, 1, 80]);
   }
   const payments: Cell[][] = [];
   for (const order of orders) {
@@ -312,25 +313,29 @@ export function createShopData(variant = 0): Record<string, Cell[][]> {
     payments.push([payments.length + 1, 18, 120, "success", "2026-03-22"]);
   if (variant === 2)
     payments.push([payments.length + 1, 14, 20, "success", "2026-03-08"]);
-  // Different identifiers make answers tied to the visible fixture fail grading.
-  for (const row of products) row[0] = Number(row[0]) + shift;
-  for (const row of customers) row[0] = Number(row[0]) + shift;
-  for (const row of orders) {
-    row[0] = Number(row[0]) + shift;
-    row[1] = Number(row[1]) + shift;
-  }
-  for (const row of items) {
-    row[0] = Number(row[0]) + shift;
-    row[1] = Number(row[1]) + shift;
-    row[2] = Number(row[2]) + shift;
-  }
-  for (const row of payments) {
-    row[0] = Number(row[0]) + shift;
-    row[1] = Number(row[1]) + shift;
-  }
   return { products, customers, orders, order_items: items, payments };
 }
 
+export function datasetIdOffset(variant: number) {
+  return variant * 100_000;
+}
+
+export function createShopData(variant = 0) {
+  const data = createStarterRows(variant);
+  appendShopRows(data, variant);
+  if (variant) {
+    const offset = datasetIdOffset(variant);
+    for (const { name, fields } of tables) {
+      const keys = fields.flatMap((field, index) => field.key ? [index] : []);
+      for (const row of data[name]) {
+        for (const index of keys) row[index] = Number(row[index]) + offset;
+      }
+    }
+  }
+  return data;
+}
+
+export const starterShopData = createStarterRows(0);
 export const shopData = createShopData();
 export const sqlSchema = Object.fromEntries(
   tables.map((table) => [table.name, table.fields.map((field) => field.name)]),

@@ -10,16 +10,22 @@ import {
   MAX_ROWS,
   type QueryResult,
 } from "../app/lib/sql/engine";
-import { createShopData } from "../app/lib/sql/schema";
+import { createShopData, DATASET_COUNT } from "../app/lib/sql/schema";
 
 let SQL: SqlJsStatic;
 before(async () => {
   SQL = await initSqlJs();
 });
 
-test("all lessons execute against three valid relational datasets", () => {
+test("all lessons pass on eight valid, reproducible relational datasets", () => {
   assert.equal(tasks.length, 15);
-  for (let variant = 0; variant < 3; variant++) {
+  assert.equal(DATASET_COUNT, 8);
+  for (let variant = 0; variant < DATASET_COUNT; variant++) {
+    const rows = createShopData(variant);
+    assert.deepEqual(rows, createShopData(variant));
+    assert.deepEqual(Object.fromEntries(Object.entries(rows).map(([name, entries]) => [name, entries.length])), {
+      products: 120, customers: 200, orders: 500, order_items: 1200, payments: 400,
+    });
     const db = buildDatabase(SQL, variant);
     try {
       assert.deepEqual(db.exec("PRAGMA foreign_key_check;"), []);
@@ -32,12 +38,15 @@ test("all lessons execute against three valid relational datasets", () => {
       db.close();
     }
   }
-  for (const task of tasks)
-    assert.equal(gradeQuery(SQL, task.id, task.solution).passed, true, task.id);
+  for (const task of tasks) {
+    const grade = gradeQuery(SQL, task.id, task.solution);
+    assert.equal(grade.checks.length, DATASET_COUNT, task.id);
+    assert.equal(grade.passed, true, task.id);
+  }
 });
 
 test("revenue and audit agree with independently calculated business totals", () => {
-  for (let variant = 0; variant < 3; variant++) {
+  for (let variant = 0; variant < DATASET_COUNT; variant++) {
     const data = createShopData(variant);
     const completed = data.orders.filter((order) => order[3] === "completed");
     const expectedAudit = completed
@@ -105,7 +114,8 @@ test("changed datasets expose boundary and grouping mistakes that pass the visib
     "SELECT name, price FROM products WHERE price >= 100 AND is_active = 1;",
   );
   assert.equal(boundary.checks[0].passed, true);
-  assert.equal(boundary.passed, false);
+  assert.equal(boundary.checks[1].passed, false);
+  assert.equal(boundary.checks[1].feedback?.key, "practice.feedbackOtherData");
   const grouping = gradeQuery(
     SQL,
     "product-revenue",
@@ -116,6 +126,16 @@ test("changed datasets expose boundary and grouping mistakes that pass the visib
   );
   assert.equal(grouping.checks[0].passed, true);
   assert.equal(grouping.checks[2].passed, false);
+
+  const monthly = getTask("monthly-revenue")!;
+  const mixedYears = gradeQuery(SQL, monthly.id, monthly.solution.replace("GROUP BY month", "GROUP BY strftime('%m', o.ordered_at)"));
+  assert.equal(mixedYears.checks[0].passed, true);
+  assert.equal(mixedYears.checks[4].passed, false);
+
+  const top = getTask("top-customers")!;
+  const wrongTieBreak = gradeQuery(SQL, top.id, top.solution.replace("c.id ASC", "c.id DESC"));
+  assert.equal(wrongTieBreak.checks[0].passed, true);
+  assert.equal(wrongTieBreak.checks[6].passed, false);
 });
 
 test("literal answers and incorrect aggregation are rejected", () => {
@@ -211,7 +231,7 @@ test("real parser handles semicolons in values and enforces one read-only statem
       assert.throws(() => executeQuery(db, sql), sql);
     }
     assert.deepEqual(executeQuery(db, "SELECT COUNT(*) FROM products;").rows, [
-      [12],
+      [120],
     ]);
     assert.throws(
       () => executeQuery(db, "SELECT " + " ".repeat(20000) + "1"),
