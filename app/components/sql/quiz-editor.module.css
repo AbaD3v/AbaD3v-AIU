@@ -116,7 +116,7 @@
 .field, .options > legend { font-size: .9rem; font-weight: 650; }
 .options > legend { margin-bottom: 6px; }
 .options p { color: var(--muted); font-size: .8rem; }
-.field input, .field textarea {
+.field input, .field textarea, .field select {
   width: 100%;
   min-width: 0;
   padding: 8px 11px;
@@ -129,7 +129,7 @@
   line-height: 1.5;
 }
 .field textarea { resize: vertical; }
-.field :is(input, textarea):disabled { background: var(--bg); color: var(--muted); }
+.field :is(input, textarea, select):disabled { background: var(--bg); color: var(--muted); }
 .editor button:disabled, .editor :is(input, textarea):disabled, .correct:has(input:disabled) { cursor: not-allowed; }
 .editor button:disabled { opacity: .5; }
 .option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px; }
@@ -143,6 +143,50 @@
 .preview { margin: 16px var(--panel-padding); padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .preview h3 { margin-bottom: 12px; }
 .previewBody { gap: 12px; }
+.generation, .generationForm, .generationPreview, .generationCard, .generationInputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.generation {
+  margin: 16px var(--panel-padding);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.generation h3, .generationPreview h4, .generationCard > legend {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.generationInputs {
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  align-items: end;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.generation [role="status"] { color: var(--muted); font-size: .85rem; }
+.generationCard {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.generationCard > legend { padding: 0 4px; }
+.candidateSelection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 32px;
+  color: var(--green-dark);
+  font-weight: 600;
+}
+.candidateSelection input { width: 17px; height: 17px; accent-color: var(--green); }
 .empty { padding: 12px; border-radius: 8px; background: var(--bg); color: var(--muted); }
 .footer {
   padding: 14px var(--panel-padding);
@@ -163,6 +207,8 @@
 @media (max-width: 540px) {
   .group button, .questionList button { min-height: 44px; }
   .correct, .iconButton { width: 40px; height: 44px; }
-  .field input, .field textarea, .search input { font-size: 1rem; }
+  .field input, .field textarea, .field select, .search input { font-size: 1rem; }
+  .generationInputs { grid-template-columns: minmax(0, 1fr); }
+  .generation button, .candidateSelection { min-height: 44px; }
   .publishRow { align-items: flex-start; flex-direction: column; }
 }
