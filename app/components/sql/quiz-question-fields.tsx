@@ -13,6 +13,7 @@ export default function QuizQuestionFields({ question, radioGroup, onChange, pro
   promptInput?: Ref<HTMLTextAreaElement>;
 }) {
   const name = useSiteNames();
+  const optionsTitle = `${radioGroup}-options`;
 
   function removeOption(index: number) {
     let { correctIndex } = question;
@@ -28,8 +29,8 @@ export default function QuizQuestionFields({ question, radioGroup, onChange, pro
         <textarea ref={promptInput} rows={2} value={question.prompt}
           onChange={(event) => onChange({ prompt: event.target.value })} />
       </label>
-      <fieldset className={styles.options}>
-        <legend>{name("admin.answerOptions")}</legend>
+      <fieldset className={styles.options} aria-labelledby={optionsTitle}>
+        <span id={optionsTitle} className={styles.optionsTitle}>{name("admin.answerOptions")}</span>
         <p>Введите минимум два разных ответа и отметьте правильный.</p>
         {question.options.map((option, index) => {
           const optionLabel = `${name("admin.option")} ${index + 1}`;

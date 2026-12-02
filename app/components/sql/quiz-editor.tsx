@@ -300,8 +300,10 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
             </section>
           )}
           {canEdit && question && (
-            <fieldset key={question.id} className={styles.question} disabled={saving}>
-              <legend>{name("quiz.question")} {questions.indexOf(question) + 1}</legend>
+            <fieldset key={question.id} className={styles.question} disabled={saving} aria-labelledby="quiz-editor-question-title">
+              <p id="quiz-editor-question-title" className={styles.questionTitle}>
+                {name("quiz.question")} {questions.indexOf(question) + 1}
+              </p>
               <QuizQuestionFields question={question} radioGroup={`correct-${question.id}`} promptInput={promptInput}
                 onChange={(patch) => updateQuestion(question.id, patch)} />
               <div className={styles.fieldActions}>
