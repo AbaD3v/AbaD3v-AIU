@@ -1,4 +1,144 @@
-.loading, .error, .answer { margin: 0; font-size: .9rem; line-height: 1.55; overflow-wrap: anywhere; }
-.loading { color: var(--muted); }
-.error { display: grid; justify-items: start; gap: 8px; color: #963d32; }
-.answer { padding: 12px 14px; border-left: 3px solid var(--green); background: var(--soft); white-space: pre-wrap; }
+.loading,
+.error,
+.answer {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: .9rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.spinner {
+  color: var(--green);
+  animation: turn 900ms linear infinite;
+}
+
+@keyframes turn {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+.error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  border-color: #e9d4ce;
+  color: #963d32;
+  background: #fcf4f1;
+}
+
+.error p {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.error svg {
+  margin-top: .15em;
+}
+
+.answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border-left: 3px solid var(--green);
+  color: var(--ink);
+  background: var(--soft);
+}
+
+.answer p,
+.answer li {
+  white-space: pre-line;
+}
+
+.answer :is(ul, ol) {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 1.35em;
+}
+
+.answer ul { list-style: disc; }
+.answer ol { list-style: decimal; }
+
+.inlineCode {
+  padding: .1em .3em;
+  border-radius: 4px;
+  color: var(--green-dark);
+  background: var(--surface);
+  font-size: .92em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.codeBlock {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.codeToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font: 600 .72rem/1.4 var(--mono);
+}
+
+.copyButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--green);
+  font: 600 .72rem/1.3 "Inter Variable", "Segoe UI", Arial, sans-serif;
+  text-align: left;
+}
+
+.copyButton:hover {
+  background: var(--soft);
+}
+
+.codeBlock pre {
+  min-width: 0;
+  max-height: 16rem;
+  margin: 0;
+  padding: 9px 10px;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  font: .78rem/1.55 var(--mono);
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.copyError {
+  display: block;
+  padding: 0 8px 8px;
+  color: #963d32;
+  font-size: .75rem;
+}

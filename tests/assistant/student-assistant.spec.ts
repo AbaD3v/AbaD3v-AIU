@@ -60,7 +60,65 @@ async function clickRequest(page: Page, button: Locator) {
 
 const reply = (route: Route, text: string) => route.fulfill({ json: { data: { text } } });
 
-test("разбор учитывает проверенный SQL и опубликованную схему, вопрос — текущий черновик", async ({ page }) => {
+const sqlExample = [
+  "SELECT",
+  '  title AS "' + "подробное_название_товара_".repeat(12) + '",',
+  "  price",
+  "FROM goods",
+  "WHERE price > 100;",
+].join("\n");
+const fence = "\x60".repeat(3);
+const formattedAnswer = [
+  "**Проверьте условие.** Добавьте WHERE после \x60FROM goods\x60.",
+  "",
+  "Сравните результат с примером ниже. <em>Обычный текст</em>",
+  "",
+  "- Выберите нужные столбцы.",
+  "- Проверьте граничное значение.",
+  "",
+  "1. Выполните запрос.",
+  "2. Сравните число строк.",
+  "",
+  fence + "sql",
+  sqlExample,
+  fence,
+  "",
+  "Если результат отличается, изучите каждое условие отдельно и сравните число строк.",
+  "",
+  "Длинное имя поля " + "идентификатор".repeat(16),
+  "",
+  "Сначала проверьте одну строку, которая попадает ровно на границу условия.",
+].join("\n");
+
+async function checkFormattedAnswer(parent: Locator) {
+  const answer = parent.getByRole("region", { name: "Ответ помощника" });
+  await expect(answer.locator("p").filter({ hasText: "Сравните результат" })).toContainText("<em>Обычный текст</em>");
+  await expect(answer.locator("em")).toHaveCount(0);
+  await expect(answer.locator("strong")).toHaveText("Проверьте условие.");
+  await expect(answer.locator("p code")).toHaveText(["WHERE", "FROM goods"]);
+  await expect(answer.locator("ul > li")).toHaveCount(2);
+  await expect(answer.locator("ol > li")).toHaveCount(2);
+  await expect(answer.getByRole("region", { name: "SQL-пример" }).locator("code")).toHaveJSProperty("textContent", sqlExample);
+  return answer;
+}
+
+async function checkCodeScroll(answer: Locator) {
+  const code = answer.getByRole("region", { name: "SQL-пример" });
+  const overflow = await code.evaluate((element) => {
+    element.scrollLeft = 80;
+    return element.scrollLeft > 0 && element.scrollWidth > element.clientWidth;
+  });
+  expect(overflow).toBe(true);
+}
+
+async function checkCopy(page: Page, answer: Locator) {
+  await answer.getByRole("button", { name: "Копировать", exact: true }).click();
+  await expect(answer.getByRole("button", { name: "Скопировано", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sqlExample);
+}
+
+test("разбор учитывает проверенный SQL и схему, вопрос — черновик, повтор показывает форматированный ответ", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mockCourse(page);
   await page.route(assistantUrl, (route) => reply(route, "Проверьте список столбцов."));
   await page.goto(taskPath);
@@ -111,11 +169,31 @@ test("разбор учитывает проверенный SQL и опубли
   expect(await clickRequest(page, retry)).toEqual(asked);
   await expect(panel.getByRole("alert")).toContainText("ответ");
   await expect(panel.getByText("Неверный формат")).toHaveCount(0);
+  await page.route(assistantUrl, (route) => reply(route, formattedAnswer), { times: 1 });
   expect(await clickRequest(page, retry)).toEqual(asked);
-  await expect(panel.getByText("Проверьте список столбцов.")).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
+  const answer = await checkFormattedAnswer(panel);
+
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(panel.getByRole("textbox", { name: "Задать вопрос" })).toBeEditable();
+    await expect(editor).toBeEditable();
+    await checkCodeScroll(answer);
+    const editorCard = (await page.locator(".editor-card").boundingBox())!;
+    const panelBox = (await panel.boundingBox())!;
+    if (width === 390) {
+      expect(panelBox.y).toBeGreaterThanOrEqual(editorCard.y + editorCard.height - 1);
+    } else {
+      expect(panelBox.x).toBeGreaterThanOrEqual(editorCard.x + editorCard.width - 1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+
+  const lastParagraph = answer.getByText("Сначала проверьте одну строку", { exact: false });
+  await lastParagraph.scrollIntoViewIfNeeded();
+  await expect(lastParagraph).toBeInViewport();
+  await checkCopy(page, answer);
   await panel.getByText("Отправленный вопрос и SQL").click();
-  await expect(panel.locator("pre")).toHaveText(current);
+  await expect(panel.locator("details pre")).toHaveText(current);
   await expect(panel.getByRole("textbox", { name: "Задать вопрос" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -142,13 +220,18 @@ test("ответ, пришедший после перехода, относит
   await expect(page.getByText("Ответ для исходного задания.")).toBeVisible();
 });
 
-test("разбор теста отправляет только ошибки завершённой попытки", async ({ page }) => {
+test("разбор теста отправляет только ошибки и показывает форматированный ответ после повтора", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 390, height: 844 });
   await mockCourse(page);
-  const hints = ["ORDER BY сортирует строки.", "Для NULL нужен IS NULL."];
+  const bareSql = "WITH catalog AS (\n  SELECT title FROM goods\n)\nSELECT title\nFROM catalog;";
   await page.route(assistantUrl, (route) => {
     const { mistakes } = route.request().postDataJSON().context;
-    return reply(route, hints[questions.findIndex(({ prompt }) => prompt === mistakes[0].question)]);
+    return reply(route, mistakes[0].question === questions[0].prompt
+      ? formattedAnswer
+      : "Для NULL нужен IS NULL.\n\n" + bareSql);
   });
+  await page.route(assistantUrl, (route) => route.fulfill({ status: 503, json: { error: "offline" } }), { times: 1 });
   await page.goto(`/quiz/?task=${taskId}`);
   const review = page.getByRole("button", { name: "Разобрать ошибки с ИИ" });
   await expect(review).toHaveCount(0);
@@ -162,8 +245,20 @@ test("разбор теста отправляет только ошибки з�
     expect(body).toEqual({ mode: "review-quiz", context: { taskId, mistakes: [
       { question: failed.prompt, given: failed.options[1], correct: failed.options[0] },
     ] } });
-    await expect(page.getByText(hints[mistake], { exact: true })).toBeVisible();
     const assistant = page.getByRole("region", { name: "Разбор ошибок с ИИ" });
+    if (mistake === 0) {
+      await expect(assistant.getByRole("alert")).toBeVisible();
+      const retry = assistant.getByRole("button", { name: "Повторить запрос" });
+      expect(await clickRequest(page, retry)).toEqual(body);
+      const answer = await checkFormattedAnswer(assistant);
+      await checkCodeScroll(answer);
+      await checkCopy(page, answer);
+    } else {
+      const answer = assistant.getByRole("region", { name: "Ответ помощника" });
+      await expect(answer.getByText("Для NULL нужен IS NULL.", { exact: true })).toBeVisible();
+      await expect(answer.getByRole("region", { name: "SQL-пример" })).toHaveJSProperty("textContent", bareSql);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await expect(assistant.getByRole("heading", { name: "Короткое упражнение" })).toBeVisible();
     await expect(assistant).toContainText(failed.prompt);
     if (mistake === 0) await page.getByRole("button", { name: "Новая попытка" }).click();
