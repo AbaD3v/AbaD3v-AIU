@@ -1,55 +1,43 @@
-.editor,
-.form,
-.fields,
-.field,
+.item {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.item small {
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+.fields {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+}
+
+.sql {
+  white-space: pre;
+  overflow-x: auto;
+}
+
 .preview {
   display: grid;
   min-width: 0;
   gap: 12px;
+  padding: clamp(16px, 2.2vw, 28px);
+  border-top: 1px solid var(--line);
 }
 
-.fields {
-  margin: 0;
-  padding: 0;
-  border: 0;
+.preview p {
+  white-space: pre-wrap;
 }
 
-.field {
-  gap: 6px;
-  font-weight: 600;
-}
-
-.field input,
-.field textarea,
-.field select {
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
-  font-weight: 400;
-}
-
-.field textarea {
-  resize: vertical;
-  line-height: 1.6;
-}
-
-.field .sql {
-  font-family: monospace;
-}
-
-.field small {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.field [aria-invalid="true"] {
-  border-color: #9b362a;
+.preview .snippet {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
 }
 
 .actions {
@@ -58,16 +46,8 @@
   gap: 8px;
 }
 
-.editor button:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
-
-.preview {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.preview p {
-  white-space: pre-wrap;
+@media (max-width: 600px) {
+  .footer {
+    position: static;
+  }
 }

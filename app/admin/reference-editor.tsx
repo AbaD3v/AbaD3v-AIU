@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { tasks } from "@/app/lib/sql/course";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ArrowUpRight, BookOpen, Search } from "lucide-react";
+import { modules, tasks, taskHref } from "@/app/lib/sql/course";
 import { resolveReferenceCard } from "@/app/lib/sql/reference";
 import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { cloudEnabled } from "@/app/lib/supabase/client";
@@ -12,6 +14,7 @@ import {
 import {
   refreshCloudNames, saveSiteNames, useNamesLoadStatus, useNameValues,
 } from "@/app/lib/site-names/store";
+import layout from "./practice-content-editor.module.css";
 import styles from "./reference-editor.module.css";
 
 const labels: Record<ReferenceCardField, string> = {
@@ -21,24 +24,37 @@ const labels: Record<ReferenceCardField, string> = {
   example: "SQL-пример",
 };
 
+function matchesCard({ title, tags }: { title: string; tags: string }, query: string) {
+  return `${title} ${tags}`.toLocaleLowerCase("ru").includes(query);
+}
+
 export default function ReferenceEditor() {
   const stored = useNameValues();
   const database = useTrainingDatabase();
   const loadStatus = useNamesLoadStatus();
-  const [taskId, setTaskId] = useState(tasks[0].id);
+  const [selectedId, select] = useState(tasks[0].id);
+  const [search, setSearch] = useState("");
   const [changes, setChanges] = useState<NameChanges>({});
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const draft = mergeNameChanges(stored, changes);
-  const keys = referenceCardFields.map((field) => referenceCardKey(taskId, field));
-  const dirty = keys.some((key) => changes[key] !== undefined);
-  const hasDrafts = Object.keys(changes).length > 0;
+  const [retryingDatabase, setRetryingDatabase] = useState(false);
   const locked = saving || loadStatus !== "ready" || database.status !== "ready";
-  const task = tasks.find((item) => item.id === taskId)!;
-  const card = resolveReferenceCard(task, draft, database.config);
-  const savedCard = resolveReferenceCard(task, stored, database.config);
-  const value = (field: ReferenceCardField) => card[field];
+  const draft = mergeNameChanges(stored, changes);
+  const cards = useMemo(() => tasks.map((task, index) => ({
+    task,
+    number: String(index + 1).padStart(2, "0"),
+    keys: referenceCardFields.map((field) => referenceCardKey(task.id, field)),
+    saved: resolveReferenceCard(task, stored, database.config),
+  })), [stored, database.config]);
+  const query = search.trim().toLocaleLowerCase("ru");
+  const results = cards.filter(({ saved }) => matchesCard(saved, query));
+  const active = results.find(({ task }) => task.id === selectedId) ?? results[0];
+  const card = active && resolveReferenceCard(active.task, draft, database.config);
+  const dirty = active?.keys.some((key) => key in changes);
+  const canRestore = active?.keys.some((key) =>
+    typeof changes[key] === "string" || (stored[key] !== undefined && changes[key] !== null));
+  const hasDrafts = Object.keys(changes).length > 0;
 
   useEffect(() => {
     if (!hasDrafts) return;
@@ -48,148 +64,219 @@ export default function ReferenceEditor() {
   }, [hasDrafts]);
 
   function change(field: ReferenceCardField, text: string) {
-    const key = referenceCardKey(taskId, field);
+    if (!active) return;
+    const key = referenceCardKey(active.task.id, field);
+    select(active.task.id);
     setNotice("");
     setError("");
     setChanges((current) => {
       const next = { ...current };
-      if (text === savedCard[field]) delete next[key];
+      if (text === active.saved[field]) delete next[key];
       else next[key] = text;
       return next;
     });
   }
 
-  function discard() {
+  function clearCardChanges(restoreDefaults: boolean) {
+    if (!active) return;
     setChanges((current) => {
       const next = { ...current };
-      keys.forEach((key) => { delete next[key]; });
+      for (const key of active.keys) {
+        if (restoreDefaults && stored[key] !== undefined) next[key] = null;
+        else delete next[key];
+      }
       return next;
     });
     setError("");
-    setNotice("");
+    setNotice(restoreDefaults && active.keys.some((key) => stored[key] !== undefined)
+      ? "Исходная карточка будет восстановлена после сохранения."
+      : "Несохранённые изменения карточки отменены.");
   }
 
-  function resetCard() {
-    setChanges((current) => {
-      const next = { ...current };
-      keys.forEach((key) => {
-        if (stored[key] === undefined) delete next[key];
-        else next[key] = null;
-      });
-      return next;
-    });
-    setError("");
-    setNotice(keys.some((key) => stored[key] !== undefined)
-      ? "Исходные значения подготовлены. Нажмите «Сохранить карточку», чтобы применить возврат."
-      : "Несохранённые изменения карточки отменены.");
+  async function retryDatabase() {
+    setRetryingDatabase(true);
+    try {
+      await reloadTrainingDatabase();
+    } finally {
+      setRetryingDatabase(false);
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || !dirty) return;
+    if (locked || !dirty || !active || !card) return;
+    const form = event.currentTarget;
     setNotice("");
     setError("");
     for (const field of referenceCardFields) {
-      const text = value(field).trim();
-      if (!text || text.length > MAX_NAME_LENGTH) {
+      const length = card[field].trim().length;
+      if (!length || length > MAX_NAME_LENGTH) {
         setError(`${labels[field]}: введите от 1 до ${MAX_NAME_LENGTH} символов.`);
+        form.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
         return;
       }
     }
     const submitted: NameChanges = {};
-    keys.forEach((key) => { if (changes[key] !== undefined) submitted[key] = changes[key]; });
+    for (const key of active.keys) {
+      if (changes[key] !== undefined) submitted[key] = changes[key];
+    }
     setSaving(true);
     try {
       await saveSiteNames(submitted);
+      select(active.task.id);
+      if (!matchesCard({ title: card.title.trim(), tags: card.tags.trim() }, query)) setSearch("");
       setChanges((current) => {
         const next = { ...current };
-        keys.forEach((key) => { if (next[key] === submitted[key]) delete next[key]; });
+        for (const key of active.keys) delete next[key];
         return next;
       });
       setNotice("Карточка справочника сохранена.");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Не удалось сохранить карточку. Повторите попытку.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Не удалось сохранить карточку. Повторите попытку.");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <section className={`account-card ${styles.editor}`} aria-labelledby="reference-editor-title">
-      <h2 id="reference-editor-title">Карточки справочника</h2>
-      <p className="account-help">{cloudEnabled
-        ? "После сохранения изменения доступны всем посетителям справочника."
-        : "В деморежиме изменения сохраняются в этом браузере."}</p>
-      {loadStatus === "loading" && <p role="status">Загружаем справочник…</p>}
-      {database.status === "loading" && <p role="status">Загружаем учебную базу для примеров…</p>}
-      {database.status === "error" && <div role="alert">
-        <p className="account-error">Не удалось загрузить учебную базу для примеров.</p>
-        <button type="button" className="button button-secondary" onClick={() => void reloadTrainingDatabase()}>
-          Повторить загрузку учебной базы
-        </button>
-      </div>}
-      {loadStatus === "error" && <div role="alert">
-        <p className="account-error">Не удалось загрузить справочник. Черновики сохранены в открытой форме.</p>
-        <button type="button" className="button button-secondary" onClick={() => void refreshCloudNames()}>
-          Повторить загрузку справочника
-        </button>
-      </div>}
-      <label className={styles.field}>
-        Карточка справочника
-        <select aria-label="Карточка справочника" value={taskId} disabled={saving} onChange={(event) => {
-          setTaskId(event.target.value); setError(""); setNotice("");
-        }}>
-          {tasks.map((task, index) => <option key={task.id} value={task.id}>
-            {String(index + 1).padStart(2, "0")}. {resolveName(referenceCardKey(task.id, "title"), stored)}
-            {referenceCardFields.some((field) => changes[referenceCardKey(task.id, field)] !== undefined) ? " — не сохранено" : ""}
-          </option>)}
-        </select>
-      </label>
-      <form onSubmit={save} noValidate aria-busy={saving} className={styles.form}>
-        <fieldset disabled={locked} className={styles.fields}>
-          <legend className="sr-only">Содержание выбранной карточки</legend>
-          {referenceCardFields.map((field) => {
-            const text = value(field);
-            const invalid = !text.trim() || text.trim().length > MAX_NAME_LENGTH;
-            return <label key={field} className={styles.field}>
-              {labels[field]}
-              {field === "theory" || field === "example"
-                ? <textarea name={field} aria-label={labels[field]} aria-describedby={`reference-${field}-length`}
-                    value={text} rows={field === "example" ? 7 : 5}
-                    className={field === "example" ? styles.sql : undefined}
-                    spellCheck={field !== "example"} required aria-invalid={invalid}
-                    onChange={(event) => change(field, event.target.value)} />
-                : <input name={field} aria-label={labels[field]} aria-describedby={`reference-${field}-length`}
-                    value={text} required aria-invalid={invalid}
-                    onChange={(event) => change(field, event.target.value)} />}
-              <small id={`reference-${field}-length`}>{text.trim().length} / {MAX_NAME_LENGTH}</small>
-            </label>;
+    <div className={layout.editor}>
+      <aside className={layout.library} aria-label="Карточки справочника">
+        <label className={layout.search}>
+          <Search size={17} aria-hidden="true" />
+          <input type="search" aria-label="Поиск карточек" placeholder="Найти карточку или тег SQL"
+            value={search} disabled={saving} onChange={(event) => {
+              setSearch(event.target.value);
+              setError("");
+            }} />
+        </label>
+        <div className={layout.outline}>
+          {modules.map(({ id }) => {
+            const items = results.filter(({ task }) => task.module === id);
+            if (!items.length) return null;
+            return (
+              <div className={layout.group} key={id}>
+                <h3>{id}. {resolveName(`module.${id}`, stored)}</h3>
+                {items.map(({ task, keys, saved }) => (
+                  <button type="button" key={task.id} disabled={saving}
+                    aria-current={task.id === active?.task.id ? "true" : undefined}
+                    onClick={() => { select(task.id); setError(""); setNotice(""); }}>
+                    <span className={styles.item}>
+                      <span>{saved.title}</span>
+                      <small>{saved.tags}</small>
+                    </span>
+                    {keys.some((key) => key in changes) && (
+                      <span className={layout.dot} aria-label="Есть изменения" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            );
           })}
-        </fieldset>
-        {error && <p className="account-error" role="alert">{error}</p>}
-        {notice && <p className="notice-banner" role="status">{notice}</p>}
-        <div className={styles.actions}>
-          <button type="submit" className="button button-primary" disabled={locked || !dirty}>
-            {saving ? "Сохраняем…" : "Сохранить карточку"}
-          </button>
-          <button type="button" className="button button-secondary" disabled={locked || !dirty} onClick={discard}>
-            Отменить изменения
-          </button>
-          <button type="button" className="button button-secondary"
-            disabled={locked || (!dirty && keys.every((key) => stored[key] === undefined))} onClick={resetCard}>
-            Вернуть исходную карточку
-          </button>
         </div>
+      </aside>
+      <form className={layout.panel} onSubmit={save} noValidate aria-busy={saving}>
+        {active && card ? (
+          <>
+            <header className={layout.header}>
+              <div className={layout.context}>
+                <BookOpen size={16} aria-hidden="true" />
+                {resolveName(`module.${active.task.module}`, stored)}
+              </div>
+              <h2>{active.saved.title}</h2>
+            </header>
+            <fieldset disabled={locked} className={`${layout.fields} ${styles.fields}`}>
+              <legend className="sr-only">Содержание выбранной карточки</legend>
+              {referenceCardFields.map((field) => {
+                const value = card[field];
+                const length = value.trim().length;
+                const id = `reference-editor-${field}`;
+                const inputProps = {
+                  id, name: field, value, required: true,
+                  "aria-describedby": `${id}-length`,
+                  "aria-invalid": !length || length > MAX_NAME_LENGTH,
+                };
+                return (
+                  <div key={field} className={layout.field}>
+                    <label htmlFor={id}>{labels[field]}</label>
+                    {field === "theory" || field === "example"
+                      ? <textarea {...inputProps} rows={field === "example" ? 7 : 5}
+                          className={field === "example" ? `${layout.sql} ${styles.sql}` : undefined}
+                          wrap={field === "example" ? "off" : undefined} spellCheck={field !== "example"}
+                          onChange={(event) => change(field, event.target.value)} />
+                      : <input {...inputProps} onChange={(event) => change(field, event.target.value)} />}
+                    <small id={`${id}-length`}>{length} / {MAX_NAME_LENGTH}</small>
+                  </div>
+                );
+              })}
+            </fieldset>
+            <section className={styles.preview} aria-labelledby="reference-preview-heading">
+              <h3 id="reference-preview-heading">Предпросмотр карточки</h3>
+              <article className="reference-card">
+                <div>
+                  <span className="reference-number">{active.number}</span>
+                  <span className="reference-tags">{card.tags}</span>
+                </div>
+                <h2>{card.title}</h2>
+                <p>{card.theory}</p>
+                <pre className={`code-snippet ${styles.snippet}`} tabIndex={0} aria-label="SQL-пример в предпросмотре">
+                  {card.example}
+                </pre>
+                <Link className="text-link" href={taskHref(active.task.id)}>
+                  {resolveName("reference.tryTask", stored)}
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </Link>
+              </article>
+            </section>
+          </>
+        ) : (
+          <div className={layout.empty}>
+            <Search size={28} aria-hidden="true" />
+            <h2>Карточки не найдены</h2>
+            <button type="button" className="button button-secondary" onClick={() => setSearch("")}>
+              Сбросить поиск
+            </button>
+          </div>
+        )}
+        <footer className={`${layout.footer} ${styles.footer}`}>
+          {loadStatus === "error" && (
+            <div className={layout.problem} role="alert">
+              Не удалось загрузить справочник.{" "}
+              <button type="button" onClick={() => void refreshCloudNames()}>Повторить загрузку справочника</button>
+            </div>
+          )}
+          {database.status === "error" && !retryingDatabase && (
+            <div className={layout.problem} role="alert">
+              Не удалось загрузить учебную базу для примеров.{" "}
+              <button type="button" onClick={() => void retryDatabase()}>Повторить загрузку учебной базы</button>
+            </div>
+          )}
+          {error && <p className={layout.problem} role="alert">{error}</p>}
+          <div className={layout.publishRow}>
+            <span role="status">
+              {loadStatus === "loading" ? "Загружаем справочник…"
+                : database.status === "loading" || retryingDatabase ? "Загружаем учебную базу для примеров…"
+                : notice || (dirty ? "Есть несохранённые изменения." : cloudEnabled
+                  ? "Сохранённые карточки видны посетителям справочника."
+                  : "В деморежиме карточки сохраняются в этом браузере.")}
+            </span>
+            {active && (
+              <div className={styles.actions}>
+                <button type="button" className="button button-secondary" disabled={locked || !dirty}
+                  onClick={() => clearCardChanges(false)}>
+                  Отменить изменения
+                </button>
+                <button type="button" className="button button-secondary" disabled={locked || !canRestore}
+                  onClick={() => clearCardChanges(true)}>
+                  Вернуть исходную карточку
+                </button>
+                <button type="submit" className="button button-primary" disabled={locked || !dirty}>
+                  {saving ? "Сохраняем…" : "Сохранить карточку"}
+                </button>
+              </div>
+            )}
+          </div>
+        </footer>
       </form>
-      <div className={styles.preview}>
-        <h3>Предпросмотр карточки</h3>
-        <article className="reference-card">
-          <div><span className="reference-tags">{value("tags")}</span></div>
-          <h2>{value("title")}</h2>
-          <p>{value("theory")}</p>
-          <pre className="code-snippet">{value("example")}</pre>
-        </article>
-      </div>
-    </section>
+    </div>
   );
 }
