@@ -29,6 +29,10 @@ const exercise = {
 };
 const hint = { text: "Сравните операторы > и >=. Проверьте строку с ценой ровно 100." };
 const ask = { mode: "ask", context: { ...task, sql: "", question: "С чего начать?" } };
+const suggest = { mode: "suggest-question", context: {
+  ...task, sql: "SELECT category, FROM products", feedback: "Ошибка синтаксиса рядом с FROM.",
+} };
+const suggested = { question: "Зачем нужна запятая перед FROM в моём запросе?" };
 
 function groqJson(value, finishReason = "stop") {
   return Response.json({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify(value) } }] });
@@ -108,6 +112,7 @@ const generateExercise = { mode: "generate-exercise", context: topic };
 for (const [input, output, role] of [
   [{ mode: "explain-error", context: { ...task, sql: "SELECT price FROM products", feedback: "Не хватает столбца." } }, hint, "student"],
   [ask, hint, "student"],
+  [suggest, suggested, "student"],
   [review, hint, "student"],
   [quiz, { questions: [question] }, "admin"],
   [generateExercise, exercise, "admin"],
@@ -126,7 +131,8 @@ for (const [input, output, role] of [
     assert.equal(request.response_format.type, "json_object");
     assert.deepEqual(JSON.parse(request.messages[1].content), input.context);
     assert.equal(request.messages[0].role, "system");
-    if (role === "student") assert.match(request.messages[0].content, /следующим шагом/);
+    if (input.mode === "suggest-question") assert.match(request.messages[0].content, /"question"/);
+    else if (role === "student") assert.match(request.messages[0].content, /следующим шагом/);
   });
 }
 
@@ -151,6 +157,20 @@ test("student workspace schema maps are validated and sent to the model as text"
   const badSchema = { goods: ["title", "price;"] };
   await checkError(await handle(post({ ...ask, context: { ...ask.context, schema: badSchema } })), 400, "invalid_input");
   assert.equal(calls.groq.length, 2);
+});
+
+test("suggest-question accepts an empty SQL draft and requires one short question in Russian", async () => {
+  const { handle, calls } = setup({ provider: () => groqJson(suggested) });
+  const context = { ...task, schema: { goods: ["title", "price"] }, sql: "" };
+  const response = await handle(post({ mode: "suggest-question", context }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { data: suggested });
+  assert.deepEqual(JSON.parse(calls.groq[0].messages[1].content), { ...context, schema: "goods (title, price)" });
+
+  for (const question of ["", "Вопрос без знака", "What should I do?", "Первый вопрос? Второй?", "Вопрос\nс переносом?", "я".repeat(160) + "?"]) {
+    const { handle } = setup({ provider: () => groqJson({ question }) });
+    await checkError(await handle(post(suggest)), 502, "invalid_provider_response");
+  }
 });
 
 test("Supabase JS invoke unwraps the HTTP body and exposes errors to the client", async () => {
@@ -186,6 +206,7 @@ test("enforces roles, profile presence and current blocked state", async () => {
     [generateExercise, { role: "admin", blocked: true }],
     [ask, { blocked: true }],
     [ask, { profile: false }],
+    [suggest, { blocked: true }],
   ]) {
     const { handle, calls } = setup(options);
     await checkError(await handle(post(input)), 403, "forbidden");
@@ -223,6 +244,7 @@ test("checks preflight, methods, JSON, request size and invalid contexts", async
     { ...ask, context: { ...ask.context, sql: 1 } },
     { ...ask, context: { ...ask.context, taskId: "!" } },
     { ...ask, context: { ...ask.context, taskText: "x".repeat(6001) } },
+    { ...suggest, context: { ...suggest.context, feedback: "x".repeat(4001) } },
     { ...review, context: { ...review.context, mistakes: [] } },
     { ...review, context: { ...review.context, mistakes: [{ question: "x", given: 0, correct: "y" }] } },
     { ...quiz, context: { ...quiz.context, count: 10.5 } },

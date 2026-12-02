@@ -54,6 +54,8 @@ async function mockCourse(page: Page, signedIn = true) {
       case "codeproof_quiz_results":
         return route.fulfill({ json: route.request().method() === "GET"
           ? [] : { completed_at: route.request().postDataJSON().completed_at } });
+      case "sql-assistant":
+        return route.fulfill({ status: 503, json: { error: "offline" } });
       default:
         return route.abort();
     }
@@ -62,19 +64,205 @@ async function mockCourse(page: Page, signedIn = true) {
 
 async function captureRequest(page: Page, send: () => Promise<void>) {
   const [request] = await Promise.all([
-    page.waitForRequest((request) => request.url() === assistantUrl && request.method() === "POST"),
+    page.waitForRequest((request) => request.url() === assistantUrl && request.method() === "POST"
+      && request.postDataJSON().mode !== "suggest-question"),
     send(),
   ]);
   return request.postDataJSON();
 }
 
+async function mockConversation(page: Page, handler: (route: Route) => void | Promise<void>, once = false) {
+  let used = false;
+  await page.route(assistantUrl, (route) => {
+    if (route.request().postDataJSON()?.mode === "suggest-question" || (once && used)) return route.fallback();
+    used = true;
+    return handler(route);
+  });
+}
+
 const clickRequest = (page: Page, button: Locator) => captureRequest(page, () => button.click());
 const reply = (route: Route, text: string) => route.fulfill({ json: { data: { text } } });
+const suggest = (route: Route, question: string) => route.fulfill({ json: { data: { question } } });
 const assistantPanel = (page: Page) => page.getByRole("complementary", { name: "Помощник по SQL" });
 const assistantDialog = (page: Page) => page.getByRole("dialog", { name: "Помощник по SQL" });
 const chatToggle = (page: Page) => page.getByRole("button", { name: "ИИ-помощник" });
 const chatLog = (panel: Locator) => panel.getByRole("log", { name: "Переписка с помощником" });
 const chatTurns = (panel: Locator) => chatLog(panel).locator(":scope > ol > li");
+const suggestedQuestion = (panel: Locator) => panel.getByRole("button", { name: /^Вставить предложенный вопрос:/ });
+
+async function replaceSql(page: Page, sql: string) {
+  const editor = page.getByTestId("sql-editor");
+  await editor.click();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText(sql);
+  await expect(editor).toHaveText(sql);
+}
+
+async function checkInsertedQuestion(field: Locator, question: string) {
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(question);
+  await expect(field).toHaveJSProperty("selectionStart", question.length);
+  await expect(field).toHaveJSProperty("selectionEnd", question.length);
+}
+
+test("подсказка вставляется мышью и клавиатурой, обновляется после ошибки SQL и не блокирует отправку", async ({ page }) => {
+  const initial = "Какие столбцы нужны в моём запросе?";
+  const beforeRun = "Как проверить список столбцов после SELECT?";
+  const afterError = "Зачем нужна запятая перед FROM в моём запросе?";
+  const syntax = "SELECT category, FROM goods;";
+  const offlineSql = "SELECT title FROM goods;";
+  const requests: { taskId: string; taskText: string; schema: object; sql: string; feedback?: string }[] = [];
+  await mockCourse(page);
+  await page.route(assistantUrl, (route) => {
+    const { mode, context } = route.request().postDataJSON();
+    if (mode === "ask") return reply(route, "Уточните список столбцов.");
+    expect(mode).toBe("suggest-question");
+    requests.push(context);
+    if (context.sql === offlineSql) return route.fulfill({ status: 502, json: { error: "provider_error" } });
+    return suggest(route, context.feedback ? afterError : context.sql === syntax ? beforeRun : initial);
+  });
+  await page.goto(taskPath);
+  const panel = assistantPanel(page);
+  const field = panel.getByRole("textbox", { name: "Задать вопрос" });
+  const hint = suggestedQuestion(panel);
+  const turns = chatTurns(panel);
+  await expect(hint).toHaveText(initial);
+  expect(requests[0]).toMatchObject({
+    taskId,
+    taskText: expect.stringContaining("Выведите title из goods по условию преподавателя."),
+    schema: expect.objectContaining({ goods: expect.arrayContaining(["title", "price"]) }),
+  });
+  expect(requests[0]).not.toHaveProperty("feedback");
+  await expect(field).toHaveValue("");
+  await expect(turns).toHaveCount(0);
+  await hint.click();
+  await checkInsertedQuestion(field, initial);
+  await expect(hint).toBeHidden();
+
+  await field.fill("");
+  await expect(hint).toHaveText(initial);
+  await field.press("Tab");
+  await expect(hint).toBeFocused();
+  await hint.press("Space");
+  await checkInsertedQuestion(field, initial);
+  const edited = "Как указать только два нужных столбца?";
+  await field.fill(edited);
+  const send = panel.getByRole("button", { name: "Отправить" });
+  expect((await clickRequest(page, send)).context.question).toBe(edited);
+  await expect(turns).toHaveCount(1);
+
+  await assistantDialog(page).getByRole("button", { name: "Закрыть помощник" }).click();
+  await chatToggle(page).click();
+  await expect(hint).toHaveText(initial);
+  expect(requests).toHaveLength(1);
+
+  await replaceSql(page, syntax);
+  await expect(hint).toHaveText(beforeRun);
+  expect(requests.at(-1)).toMatchObject({ sql: syntax });
+  expect(requests.at(-1)).not.toHaveProperty("feedback");
+  await page.getByRole("button", { name: "Запустить", exact: true }).click();
+  await expect(hint).toHaveText(afterError);
+  expect(requests.at(-1)).toMatchObject({ sql: syntax, feedback: expect.stringMatching(/syntax/i) });
+  await expect(turns).toHaveCount(1);
+
+  const providerFailure = page.waitForResponse((response) => response.url() === assistantUrl && response.status() === 502);
+  await replaceSql(page, offlineSql);
+  await providerFailure;
+  expect(requests.at(-1)).toMatchObject({ sql: offlineSql });
+  expect(requests.at(-1)).not.toHaveProperty("feedback");
+  await expect(hint).toBeHidden();
+  await field.fill("Как проверить результат вручную?");
+  expect((await clickRequest(page, send)).mode).toBe("ask");
+  await expect(turns.last().getByText("Уточните список столбцов.")).toBeVisible();
+});
+
+test("поздняя подсказка сохраняет введённый вопрос и отбрасывается при смене SQL или задания", async ({ page }) => {
+  await mockCourse(page);
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    // Deliver late responses even if the application has already aborted its own request.
+    window.fetch = (url, init) => typeof init?.body === "string" && init.body.includes('"mode":"suggest-question"')
+      ? fetch(url, { ...init, signal: undefined })
+      : fetch(url, init);
+  });
+  const held: Route[] = [];
+  const nextTaskQuestion = "Как отфильтровать товары по цене?";
+  await page.route(assistantUrl, (route) => {
+    const { context } = route.request().postDataJSON();
+    if (context.taskId !== taskId) return suggest(route, nextTaskQuestion);
+    held.push(route);
+  });
+  async function deliver(index: number, question: string) {
+    const route = held[index];
+    const [response] = await Promise.all([
+      page.waitForResponse((response) => response.request() === route.request()),
+      suggest(route, question),
+    ]);
+    await response.finished();
+  }
+
+  await page.goto(taskPath);
+  const panel = assistantPanel(page);
+  const field = panel.getByRole("textbox", { name: "Задать вопрос" });
+  const hint = suggestedQuestion(panel);
+  await expect.poll(() => held.length).toBe(1);
+  const ownQuestion = "Могу ли я выбрать поля в другом порядке?";
+  await field.focus();
+  await page.keyboard.insertText(ownQuestion);
+  await deliver(0, "С каких полей начать?");
+  await expect(field).toHaveValue(ownQuestion);
+  await expect(hint).toBeHidden();
+  await expect(chatTurns(panel)).toHaveCount(0);
+
+  await replaceSql(page, "SELECT title FROM goods;");
+  await field.fill("");
+  await expect.poll(() => held.length).toBe(2);
+  await replaceSql(page, "SELECT id FROM goods;");
+  await expect.poll(() => held.length).toBe(3);
+  await deliver(1, "Нужен ли столбец title?");
+  await expect(hint).toBeHidden();
+
+  await page.getByRole("link", { name: "Следующее задание" }).click();
+  await expect(page).toHaveURL(/\/practice\/premium-products\/$/);
+  await expect(hint).toHaveText(nextTaskQuestion);
+  await deliver(2, "Нужен ли столбец id?");
+  await expect(hint).toHaveText(nextTaskQuestion);
+  await expect(field).toHaveValue("");
+  await expect(chatTurns(panel)).toHaveCount(0);
+});
+
+test.describe("подсказка на телефоне", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("длинная подсказка помещается в поле и вставляется тапом", async ({ page }) => {
+    const question = "Как выбрать только название и цену товара и проверить, что в результат попали все нужные строки?";
+    let requests = 0;
+    await mockCourse(page);
+    await page.route(assistantUrl, (route) => {
+      requests++;
+      return suggest(route, question);
+    });
+    await page.goto(taskPath);
+    const toggle = chatToggle(page);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(requests).toBe(0);
+    await toggle.tap();
+    const dialog = assistantDialog(page);
+    const field = dialog.getByRole("textbox", { name: "Задать вопрос" });
+    const hint = suggestedQuestion(dialog);
+    await expect(hint).toHaveText(question);
+    await hint.scrollIntoViewIfNeeded();
+    const fieldBox = (await field.boundingBox())!;
+    const hintBox = (await hint.boundingBox())!;
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(fieldBox.x + fieldBox.width + 1);
+    expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await hint.tap();
+    await checkInsertedQuestion(field, question);
+    await expect(hint).toBeHidden();
+    expect(requests).toBe(1);
+  });
+});
 
 const sqlExample = [
   "SELECT",
@@ -137,27 +325,20 @@ test("разбор учитывает проверенный SQL и схему, 
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const syntax = "SELECT FROM goods;";
   await mockCourse(page);
-  await page.route(assistantUrl, (route) => {
+  await mockConversation(page, (route) => {
     const { mode, context } = route.request().postDataJSON();
     if (mode === "ask") return reply(route, "Укажите названия и цены.");
     return reply(route, context.sql === syntax ? "Исправьте синтаксис SELECT." : "Проверьте список столбцов.");
   });
   await page.goto(taskPath);
-  const editor = page.getByTestId("sql-editor");
   const panel = assistantPanel(page);
   const turns = chatTurns(panel);
   const explain = panel.getByRole("button", { name: "Объяснить ошибку" });
   await expect(page.getByText("Выведите title из goods по условию преподавателя.", { exact: true })).toBeVisible();
-  async function replaceSql(value: string) {
-    await editor.click();
-    await editor.press("ControlOrMeta+a");
-    await page.keyboard.insertText(value);
-    await expect(editor).toHaveText(value);
-  }
-  await replaceSql(syntax);
+  await replaceSql(page, syntax);
   await page.getByRole("button", { name: "Запустить", exact: true }).click();
   await expect(explain).toBeVisible();
-  await replaceSql("SELECT 7;");
+  await replaceSql(page, "SELECT 7;");
   const failed = await clickRequest(page, explain);
   expect(failed).toEqual({ mode: "explain-error", context: {
     taskId, taskText: expect.stringContaining("Выведите title из goods по условию преподавателя."),
@@ -171,18 +352,18 @@ test("разбор учитывает проверенный SQL и схему, 
   await expect(first.locator("pre")).toHaveText(syntax);
 
   const mismatch = "SELECT id FROM goods;";
-  await replaceSql(mismatch);
+  await replaceSql(page, mismatch);
   await page.getByRole("button", { name: "Проверить решение" }).click();
   await expect(page.getByText(/Нужно столбцов:/).first()).toBeVisible();
   const current = "SELECT title, price FROM goods; -- " + "длинный_комментарий".repeat(6);
-  await replaceSql(current);
+  await replaceSql(page, current);
   const checked = await clickRequest(page, explain);
   expect(checked).toEqual({ ...failed, context: { ...failed.context, sql: mismatch, feedback: expect.stringMatching(/столбцов/i) } });
   await expect(turns.nth(1).getByText("Проверьте список столбцов.")).toBeVisible();
 
   const question = "Какие поля здесь нужны?";
   await panel.getByRole("textbox", { name: "Задать вопрос" }).fill(question);
-  await page.route(assistantUrl, (route) => route.fulfill({ status: 503, json: { error: "offline" } }), { times: 1 });
+  await mockConversation(page, (route) => route.fulfill({ status: 503, json: { error: "offline" } }), true);
   const asked = await clickRequest(page, panel.getByRole("button", { name: "Отправить" }));
   expect(asked).toEqual({ mode: "ask", context: {
     taskId, taskText: failed.context.taskText, schema: failed.context.schema, sql: current, question,
@@ -190,13 +371,13 @@ test("разбор учитывает проверенный SQL и схему, 
   const last = turns.nth(2);
   await expect(last.getByRole("alert")).toBeVisible();
   await expect(turns).toHaveCount(3);
-  await replaceSql("SELECT 8;");
+  await replaceSql(page, "SELECT 8;");
   const retry = last.getByRole("button", { name: "Повторить запрос" });
-  await page.route(assistantUrl, (route) => route.fulfill({ json: { text: "Неверный формат" } }), { times: 1 });
+  await mockConversation(page, (route) => route.fulfill({ json: { text: "Неверный формат" } }), true);
   expect(await clickRequest(page, retry)).toEqual(asked);
   await expect(last.getByRole("alert")).toContainText("ответ");
   await expect(last.getByText("Неверный формат")).toHaveCount(0);
-  await page.route(assistantUrl, (route) => reply(route, formattedAnswer), { times: 1 });
+  await mockConversation(page, (route) => reply(route, formattedAnswer), true);
   expect(await clickRequest(page, retry)).toEqual(asked);
   const answer = await checkFormattedAnswer(last);
 
@@ -217,7 +398,7 @@ test("ответ, пришедший после перехода, относит
   await mockCourse(page);
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(assistantUrl, async (route) => {
+  await mockConversation(page, async (route) => {
     await pending;
     await reply(route, "Ответ для исходного задания.");
   });
@@ -241,7 +422,7 @@ test("переписка сохраняет порядок, поле растё�
   let requests = 0;
   const answers = ["Длинный ответ помощника", "Второй ответ помощника", "Третий ответ помощника"];
   const body = "Проверьте, что в запросе перечислены нужные столбцы, и сравните его с условием задания.";
-  await page.route(assistantUrl, (route) => {
+  await mockConversation(page, (route) => {
     const answer = [answers[requests++], ...Array.from({ length: 24 }, () => body)].join("\n\n");
     return reply(route, answer);
   });
@@ -302,7 +483,7 @@ test("переписка сохраняет порядок, поле растё�
 
 test("переписка переживает перезагрузку вкладки и остаётся в аккаунте", async ({ page }) => {
   await mockCourse(page);
-  await page.route(assistantUrl, (route) => {
+  await mockConversation(page, (route) => {
     const { question } = route.request().postDataJSON().context;
     return reply(route, question === "Вопрос первого аккаунта" ? "Ответ первому аккаунту" : "Ответ второму аккаунту");
   });
@@ -337,9 +518,9 @@ test("переписка переживает перезагрузку вкла�
 
 test("прерванный перезагрузкой запрос повторяется в той же реплике", async ({ page }) => {
   await mockCourse(page);
-  await page.route(assistantUrl, (route) => reply(route, "Ответ после перезагрузки"));
+  await mockConversation(page, (route) => reply(route, "Ответ после перезагрузки"));
   let interrupted: Route | undefined;
-  await page.route(assistantUrl, (route) => { interrupted = route; }, { times: 1 });
+  await mockConversation(page, (route) => { interrupted = route; }, true);
   await page.goto(taskPath);
   const panel = assistantPanel(page);
   await panel.getByRole("textbox", { name: "Задать вопрос" }).fill("Что проверить после запроса?");
@@ -441,7 +622,7 @@ for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await mockCourse(page);
-    await page.route(assistantUrl, (route) => {
+    await mockConversation(page, (route) => {
       const { question } = route.request().postDataJSON().context;
       return reply(route, "Ответ на " + question + "\n\n" + formattedAnswer);
     });

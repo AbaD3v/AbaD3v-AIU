@@ -1068,6 +1068,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
                 key={`${taskId}:${accounts.active?.id ?? "guest"}`}
                 context={sqlContext}
                 failure={currentFailure}
+                open={panel.open}
                 signedIn={!!accounts.active}
                 sessionReady={accounts.ready}
                 contextStatus={databaseStatus === "ready" ? namesStatus : databaseStatus}

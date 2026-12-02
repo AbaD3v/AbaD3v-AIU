@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { practiceAccountHref } from "@/app/lib/accounts/registration";
 import { taskHref } from "@/app/lib/sql/course";
-import { useSqlAssistantThread, type SqlAssistantRequest, type SqlAssistantTurn } from "@/app/lib/sql/assistant";
+import { useSqlAssistantThread, useSuggestedSqlQuestion, type SqlAssistantRequest, type SqlAssistantTurn } from "@/app/lib/sql/assistant";
 import { AssistantAnswer } from "./assistant-response";
 import styles from "./workspace-assistant.module.css";
 
@@ -15,6 +15,7 @@ export type FailedSqlAttempt = { accountId?: string; hasPublishedText: boolean; 
 type Props = {
   context: Omit<ExplainContext, "feedback">;
   failure: FailedSqlAttempt | null;
+  open: boolean;
   signedIn: boolean;
   sessionReady: boolean;
   contextStatus: "ready" | "loading" | "error";
@@ -44,20 +45,34 @@ export default function WorkspaceAssistant({
 }
 
 function Conversation({
-  assistant, context, failure, contextStatus, onReloadContext,
+  assistant, context, failure, open, contextStatus, onReloadContext,
 }: Omit<Props, "signedIn" | "sessionReady"> & { assistant: ReturnType<typeof useSqlAssistantThread> }) {
   const [question, setQuestion] = useState("");
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const moveCaretToEnd = useRef(false);
   const followLatest = useRef(true);
   const { pending, turns } = assistant;
   const canSend = !pending && contextStatus === "ready" && Boolean(question.trim());
+  const failedContext = failure?.context;
+  const feedback = failedContext?.taskId === context.taskId && failedContext.sql === context.sql
+    ? failedContext.feedback : undefined;
+  const suggestion = useSuggestedSqlQuestion(context, feedback, assistant.accountId,
+    open && contextStatus === "ready" && question === "");
 
   useLayoutEffect(() => {
     const textarea = input.current;
     if (!textarea) return;
-    textarea.style.height = "0px";
-    textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+    if (question) {
+      textarea.style.height = "0px";
+      textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+    } else {
+      textarea.style.removeProperty("height");
+    }
+    if (moveCaretToEnd.current) {
+      textarea.setSelectionRange(question.length, question.length);
+      moveCaretToEnd.current = false;
+    }
   }, [question]);
 
   useLayoutEffect(() => {
@@ -69,6 +84,13 @@ function Conversation({
     if (canSend && assistant.send({ mode: "ask", context: { ...context, question: question.trim() } })) {
       setQuestion("");
     }
+  }
+
+  function insertSuggestion() {
+    if (!suggestion || question) return;
+    moveCaretToEnd.current = true;
+    setQuestion(suggestion);
+    input.current?.focus();
   }
 
   function explain() {
@@ -113,13 +135,21 @@ function Conversation({
       </div>
       <form className={styles.composer} onSubmit={submitQuestion}>
         <label htmlFor="sql-assistant-question">Задать вопрос</label>
-        <textarea id="sql-assistant-question" ref={input} rows={1} maxLength={2000} value={question}
-          enterKeyHint="send" onChange={(event) => setQuestion(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            if (canSend) event.currentTarget.form?.requestSubmit();
-          }} />
+        <div className={styles.questionField}>
+          <textarea id="sql-assistant-question" ref={input} rows={1} maxLength={2000} value={question}
+            enterKeyHint="send" onChange={(event) => setQuestion(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (canSend) event.currentTarget.form?.requestSubmit();
+            }} />
+          {suggestion && (
+            <button type="button" className={styles.suggestion} onClick={insertSuggestion}
+              aria-label={`Вставить предложенный вопрос: ${suggestion}`}>
+              {suggestion}
+            </button>
+          )}
+        </div>
         <button className="button button-primary" type="submit" disabled={!canSend}>
           <Send size={14} aria-hidden="true" />Отправить
         </button>
