@@ -56,11 +56,19 @@ async function invokeGeneration(
   context: QuizGenerationContext | ExerciseGenerationContext,
   signal?: AbortSignal,
 ) {
-  const { data, error } = await getSupabase().functions.invoke<unknown>("sql-assistant", {
+  const { data, error, response } = await getSupabase().functions.invoke<unknown>("sql-assistant", {
     body: { mode, context },
     ...(signal ? { signal } : {}),
   });
-  if (error) throw new Error("Не удалось выполнить генерацию. Повторите попытку.");
+  if (error) {
+    if (response?.status === 401) throw new Error("Сессия истекла. Войдите снова, чтобы продолжить генерацию.");
+    if (response?.status === 403) throw new Error("Для генерации нужен доступ администратора.");
+    if (response?.status === 429) throw new Error("Лимит запросов исчерпан. Попробуйте позже.");
+    if (response?.status === 400 || response?.status === 413) {
+      throw new Error("Сервис отклонил запрос. Проверьте поля генерации.");
+    }
+    throw new Error("Не удалось выполнить генерацию. Повторите попытку.");
+  }
   if (!isRecord(data) || !isRecord(data.data)) {
     throw new Error("Сервис генерации вернул некорректный ответ. Повторите попытку.");
   }

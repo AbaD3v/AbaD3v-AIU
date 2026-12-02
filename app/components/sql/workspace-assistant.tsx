@@ -6,6 +6,8 @@ import { MessageCircle, Send } from "lucide-react";
 import { practiceAccountHref } from "@/app/lib/accounts/registration";
 import { taskHref } from "@/app/lib/sql/course";
 import { useSqlAssistant, type SqlAssistantRequest } from "@/app/lib/sql/assistant";
+import { cloudEnabled } from "@/app/lib/supabase/client";
+import { MAX_ASSISTANT_QUESTION_LENGTH } from "@/supabase/functions/_shared/sql-assistant-limits.mjs";
 import AssistantResponse from "./assistant-response";
 import styles from "./workspace-assistant.module.css";
 
@@ -29,6 +31,7 @@ export default function WorkspaceAssistant({
   const pending = assistant.status === "loading";
   const request = assistant.request;
   const submitted = request && request.mode !== "review-quiz" ? request : null;
+  const submittedQuestion = question.trim().slice(0, MAX_ASSISTANT_QUESTION_LENGTH);
 
   function explain() {
     if (!failure || pending || (!failure.hasPublishedText && contextStatus !== "ready")) return;
@@ -44,7 +47,8 @@ export default function WorkspaceAssistant({
       <h2 id="sql-assistant-heading" className={styles.heading}>
         <MessageCircle size={18} aria-hidden="true" />Помощник по SQL
       </h2>
-      {!sessionReady ? <p role="status">Проверяем вход…</p> : !signedIn ? (
+      {!cloudEnabled ? <p>ИИ-помощник недоступен в локальном деморежиме.</p>
+        : !sessionReady ? <p role="status">Проверяем вход…</p> : !signedIn ? (
         <>
           <p>Войдите, чтобы задать вопрос или разобрать ошибку с ИИ.</p>
           <Link className="button button-secondary" href={practiceAccountHref(taskHref(context.taskId))}>
@@ -66,15 +70,15 @@ export default function WorkspaceAssistant({
           )}
           <form className={styles.form} onSubmit={(event) => {
             event.preventDefault();
-            if (question.trim() && !pending && contextStatus === "ready") {
-              assistant.send({ mode: "ask", context: { ...context, question: question.trim() } });
+            if (submittedQuestion && !pending && contextStatus === "ready") {
+              assistant.send({ mode: "ask", context: { ...context, question: submittedQuestion } });
             }
           }}>
             <label htmlFor="sql-assistant-question">Задать вопрос</label>
-            <textarea id="sql-assistant-question" rows={3} value={question}
+            <textarea id="sql-assistant-question" rows={3} value={question} maxLength={MAX_ASSISTANT_QUESTION_LENGTH}
               onChange={(event) => setQuestion(event.target.value)} />
             <button className="button button-primary" type="submit"
-              disabled={pending || !question.trim() || contextStatus !== "ready"}>
+              disabled={pending || !submittedQuestion || contextStatus !== "ready"}>
               <Send size={14} aria-hidden="true" />Отправить
             </button>
           </form>

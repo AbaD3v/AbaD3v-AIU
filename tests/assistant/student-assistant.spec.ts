@@ -1,5 +1,9 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { emptyProgress, emptyStudy } from "../../app/lib/sql/progress";
+import {
+  MAX_ASSISTANT_FEEDBACK_LENGTH, MAX_ASSISTANT_QUESTION_LENGTH, MAX_ASSISTANT_TASK_TEXT_LENGTH,
+  MAX_QUIZ_REVIEW_ITEM_LENGTH, QUIZ_REVIEW_FOCUS_COUNT,
+} from "../../supabase/functions/_shared/sql-assistant-limits.mjs";
 
 const api = "http://127.0.0.1:54321";
 const assistantUrl = `${api}/functions/v1/sql-assistant`;
@@ -11,7 +15,7 @@ const questions = [
   { id: "null", prompt: "Как найти отсутствующее значение?", options: ["IS NULL", "= NULL"], correctIndex: 0, explanation: "" },
 ];
 
-async function mockCourse(page: Page, signedIn = true) {
+async function mockCourse(page: Page, signedIn = true, quizQuestions = questions) {
   if (signedIn) {
     await page.addInitScript((id) => {
       localStorage.setItem("sb-127-auth-token", JSON.stringify({
@@ -37,7 +41,7 @@ async function mockCourse(page: Page, signedIn = true) {
       case "codeproof_training_database":
         return route.fulfill({ json: { revision: "1", config: { rows: {}, names: { products: "goods", name: "title" } } } });
       case "codeproof_quizzes":
-        return route.fulfill({ json: [{ task_id: taskId, questions }] });
+        return route.fulfill({ json: [{ task_id: taskId, questions: quizQuestions }] });
       case "codeproof_study":
         return route.fulfill({ json: route.request().method() === "GET"
           ? [{ state: study, revision: "1" }] : { revision: route.request().postDataJSON().revision } });
@@ -142,6 +146,38 @@ test("ответ, пришедший после перехода, относит
   await expect(page.getByText("Ответ для исходного задания.")).toBeVisible();
 });
 
+test("длинный контекст оставляет условие и укладывается в ограничения помощника", async ({ page }) => {
+  await mockCourse(page);
+  const table = "products_" + "nested_".repeat(5) + "1";
+  const requirement = "Выведите name из products по условию преподавателя.";
+  await page.route(`${api}/rest/v1/codeproof_site_names**`, (route) => route.fulfill({ json: [
+    { key: "task.first-query.description", value: "products ".repeat(200).trim() },
+    { key: "task.first-query.requirement", value: requirement },
+  ] }));
+  await page.route(`${api}/rest/v1/codeproof_training_database**`, (route) => route.fulfill({ json: {
+    revision: "1", config: { rows: {}, names: { products: table } },
+  } }));
+  await page.route(assistantUrl, (route) => reply(route, "Сверьте имя таблицы со схемой."));
+  await page.goto(taskPath);
+
+  const editor = page.getByTestId("sql-editor");
+  await editor.fill(`SELECT * FROM ${"unknown_table_".repeat(400)};`);
+  await page.getByRole("button", { name: "Запустить", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Помощник по SQL" });
+  const failed = await clickRequest(page, panel.getByRole("button", { name: "Объяснить ошибку" }));
+  expect(failed.context.taskText.length).toBeLessThanOrEqual(MAX_ASSISTANT_TASK_TEXT_LENGTH);
+  expect(failed.context.taskText.endsWith(requirement.replace("products", table))).toBe(true);
+  expect(failed.context.feedback).toMatch(/^Не найдена таблица/);
+  expect(failed.context.feedback.length).toBe(MAX_ASSISTANT_FEEDBACK_LENGTH);
+
+  await expect(panel.getByText("Сверьте имя таблицы со схемой.")).toBeVisible();
+  const question = panel.getByRole("textbox", { name: "Задать вопрос" });
+  await expect(question).toHaveAttribute("maxlength", String(MAX_ASSISTANT_QUESTION_LENGTH));
+  await question.fill("а".repeat(MAX_ASSISTANT_QUESTION_LENGTH + 1));
+  const asked = await clickRequest(page, panel.getByRole("button", { name: "Отправить" }));
+  expect(asked.context.question).toHaveLength(MAX_ASSISTANT_QUESTION_LENGTH);
+});
+
 test("разбор теста отправляет только ошибки завершённой попытки", async ({ page }) => {
   await mockCourse(page);
   const hints = ["ORDER BY сортирует строки.", "Для NULL нужен IS NULL."];
@@ -168,6 +204,35 @@ test("разбор теста отправляет только ошибки з�
     await expect(assistant).toContainText(failed.prompt);
     if (mistake === 0) await page.getByRole("button", { name: "Новая попытка" }).click();
   }
+});
+
+test("помощник получает до трёх ошибок, а тест показывает весь разбор", async ({ page }) => {
+  const length = MAX_QUIZ_REVIEW_ITEM_LENGTH + 1;
+  const quizQuestions = Array.from({ length: QUIZ_REVIEW_FOCUS_COUNT + 1 }, (_, index) => ({
+    id: `long-${index}`,
+    prompt: `Вопрос ${index + 1}: `.padEnd(length, "в"),
+    options: ["Правильный: ".padEnd(length, "п"), "Неправильный: ".padEnd(length, "н")],
+    correctIndex: 0,
+    explanation: "",
+  }));
+  await mockCourse(page, true, quizQuestions);
+  await page.route(assistantUrl, (route) => reply(route, "Сравните условия в первых вопросах."));
+  await page.goto(`/quiz/?task=${taskId}`);
+  for (const [index] of quizQuestions.entries()) {
+    await page.getByRole("group", { name: /Выбери ответ на вопрос/ }).getByRole("button").nth(1).click();
+    if (index < quizQuestions.length - 1) {
+      await page.getByRole("button", { name: "Следующий вопрос" }).click();
+    }
+  }
+  const review = page.getByRole("region", { name: "Разбор ошибок", exact: true });
+  await expect(review.locator("article")).toHaveCount(quizQuestions.length);
+  await expect(review.getByRole("heading", { name: quizQuestions.at(-1)!.prompt })).toBeVisible();
+  const body = await clickRequest(page, review.getByRole("button", { name: "Разобрать ошибки с ИИ" }));
+  expect(body.context.mistakes).toEqual(quizQuestions.slice(0, QUIZ_REVIEW_FOCUS_COUNT).map((question) => ({
+    question: question.prompt.slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
+    given: question.options[1].slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
+    correct: question.options[0].slice(0, MAX_QUIZ_REVIEW_ITEM_LENGTH),
+  })));
 });
 
 test("гость видит приглашение войти, панель располагается рядом или под редактором", async ({ page }) => {

@@ -63,6 +63,12 @@ test("admin generation sends the active schema and unwraps both Supabase respons
     await assert.rejects(generateQuiz(quizContext), /некорректный ответ/);
     status = 503;
     await assert.rejects(generateExercise(exerciseContext), /Не удалось выполнить генерацию/);
+    status = 429;
+    await assert.rejects(generateQuiz(quizContext), /Лимит запросов/);
+    status = 403;
+    await assert.rejects(generateQuiz(quizContext), /доступ администратора/);
+    status = 400;
+    await assert.rejects(generateExercise(exerciseContext), /Проверьте поля/);
     status = 200;
     response = { data: exercise };
     assert.deepEqual(await generateExercise(exerciseContext), exercise);

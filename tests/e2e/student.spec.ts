@@ -4,6 +4,9 @@ test("гость выполняет запрос и сохраняет решё�
   await page.goto("/");
   await page.getByRole("link", { name: "Начать практику", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Первый взгляд на каталог" })).toBeVisible();
+  const assistant = page.getByRole("complementary", { name: "Помощник по SQL" });
+  await expect(assistant).toContainText("ИИ-помощник недоступен в локальном деморежиме.");
+  await expect(assistant.getByRole("link", { name: "Войти" })).toHaveCount(0);
 
   const query = "SELECT name, price FROM products ORDER BY name;";
   const editor = page.getByTestId("sql-editor");
