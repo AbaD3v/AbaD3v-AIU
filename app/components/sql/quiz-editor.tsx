@@ -2,16 +2,21 @@
 
 import { useSiteNames } from "@/app/lib/site-names/store";
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronRight, Eye, Plus, Search, Trash2 } from "lucide-react";
+import { BookOpen, ChevronRight, Eye, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import type { GeneratedQuizQuestion } from "@/app/lib/sql/admin-content-generation";
 import { modules, tasks, type Task } from "@/app/lib/sql/course";
 import {
+  getQuizQuestions,
   refreshCloudQuestions,
   saveQuizQuestions,
   useQuizLoadStatus,
   useQuizQuestions,
+  validateQuizQuestions,
   type QuizQuestion,
 } from "@/app/lib/sql/quiz";
 import quizStyles from "@/app/quiz/quiz.module.css";
+import QuizGeneration from "./quiz-generation";
+import QuizQuestionFields from "./quiz-question-fields";
 import styles from "./quiz-editor.module.css";
 
 type Drafts = Partial<Record<string, QuizQuestion[]>>;
@@ -36,26 +41,27 @@ function isDraftQuestion(value: unknown): value is QuizQuestion {
   );
 }
 
+function readDraft(adminId: string, taskId: string): QuizQuestion[] | undefined {
+  const key = draftKey(adminId, taskId);
+  const fallback = draftFallbacks.get(key);
+  if (fallback !== undefined) return fallback ?? undefined;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw !== null) {
+      const value: unknown = JSON.parse(raw);
+      if (Array.isArray(value) && value.every(isDraftQuestion)) return value;
+    }
+  } catch {
+    // Skip unreadable storage entries without discarding the remaining drafts.
+  }
+}
+
 function readDrafts(adminId: string): Drafts {
   const drafts: Drafts = {};
   if (typeof window === "undefined") return drafts;
   for (const { id } of tasks) {
-    const key = draftKey(adminId, id);
-    const fallback = draftFallbacks.get(key);
-    if (fallback !== undefined) {
-      if (fallback !== null) drafts[id] = fallback;
-      continue;
-    }
-    try {
-      const raw = window.sessionStorage.getItem(key);
-      if (raw === null) continue;
-      const value: unknown = JSON.parse(raw);
-      if (Array.isArray(value) && value.every(isDraftQuestion)) {
-        drafts[id] = value;
-      }
-    } catch {
-      // Skip unreadable storage entries without discarding the remaining drafts.
-    }
+    const draft = readDraft(adminId, id);
+    if (draft !== undefined) drafts[id] = draft;
   }
   return drafts;
 }
@@ -96,6 +102,7 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
   const [drafts, setDrafts] = useState(() => readDrafts(adminId));
   const [saveResults, setSaveResults] = useState<Partial<Record<string, SaveResult>>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [generationOpen, setGenerationOpen] = useState(false);
   const draft = drafts[taskId];
   const questions = draft ?? savedQuestions;
   const question = questions.find((item) => item.id === selectedId) ?? questions[0];
@@ -136,6 +143,24 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
     edit([...questions, next]);
     setSelectedId(next.id);
     requestAnimationFrame(() => promptInput.current?.focus());
+  }
+
+  function appendGenerated(generated: GeneratedQuizQuestion[]) {
+    const published = getQuizQuestions(taskId);
+    const current = readDraft(adminId, taskId) ?? draft ?? published;
+    const ids = new Set([...published, ...current].map(({ id }) => id.trim()));
+    const questionsToAdd = validateQuizQuestions(generated.map((question) => {
+      let id = crypto.randomUUID();
+      while (ids.has(id)) id = crypto.randomUUID();
+      ids.add(id);
+      return { ...question, id };
+    }));
+    if (questionsToAdd.some(({ options }) =>
+      new Set(options.map((option) => option.toLocaleLowerCase("ru"))).size !== options.length)) {
+      throw new Error("Варианты ответа должны различаться.");
+    }
+    edit([...current, ...questionsToAdd]);
+    setSelectedId(questionsToAdd[0].id);
   }
 
   function removeQuestion(id: string) {
@@ -210,6 +235,7 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
         setTask(nextTask);
         setSelectedId(null);
         setPreviewOpen(false);
+        setGenerationOpen(false);
       }} />
       <div className={styles.panel}>
         <header className={styles.header}>
@@ -220,12 +246,20 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
           </div>
           <div className={styles.titleRow}>
             <h2>{quizTitle}</h2>
-            <button type="button" className="button button-secondary" disabled={!canEdit}
-              aria-expanded={previewOpen} aria-controls="quiz-editor-preview"
-              onClick={() => setPreviewOpen(!previewOpen)}>
-              <Eye size={16} aria-hidden="true" />
-              {previewOpen ? name("admin.hidePreview") : name("admin.preview")}
-            </button>
+            <div className={styles.actions}>
+              <button type="button" className="button button-secondary" disabled={!canEdit}
+                aria-expanded={previewOpen} aria-controls="quiz-editor-preview"
+                onClick={() => setPreviewOpen(!previewOpen)}>
+                <Eye size={16} aria-hidden="true" />
+                {previewOpen ? name("admin.hidePreview") : name("admin.preview")}
+              </button>
+              <button type="button" className="button button-secondary" disabled={(!canEdit || saving) && !generationOpen}
+                aria-expanded={generationOpen} aria-controls={generationOpen ? "quiz-generation" : undefined}
+                onClick={() => setGenerationOpen(!generationOpen)}>
+                <Sparkles size={16} aria-hidden="true" />
+                {generationOpen ? "Закрыть генерацию" : "Сгенерировать вопросы"}
+              </button>
+            </div>
           </div>
         </header>
         <section id="quiz-editor-preview" className={styles.preview} aria-labelledby="quiz-preview-title"
@@ -235,6 +269,10 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
             ? <QuizPreview key={taskId + JSON.stringify(questions)} questions={questions} />
             : <p>В тесте пока нет вопросов.</p>)}
         </section>
+        {generationOpen && (
+          <QuizGeneration key={`${adminId}:${taskId}`} task={task} saving={saving}
+            canEdit={canEdit} onAppend={appendGenerated} />
+        )}
         <form className={styles.form} noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
           {canEdit && (
             <section className={styles.questions} aria-labelledby="quiz-questions-title">
@@ -264,56 +302,8 @@ export default function QuizEditor({ adminId }: { adminId: string }) {
           {canEdit && question && (
             <fieldset key={question.id} className={styles.question} disabled={saving}>
               <legend>{name("quiz.question")} {questions.indexOf(question) + 1}</legend>
-              <label className={styles.field}>
-                {name("admin.questionText")}
-                <textarea ref={promptInput} rows={2} value={question.prompt}
-                  onChange={(event) => updateQuestion(question.id, { prompt: event.target.value })} />
-              </label>
-              <fieldset className={styles.options}>
-                <legend>{name("admin.answerOptions")}</legend>
-                <p>Введите минимум два разных ответа и отметьте правильный.</p>
-                {question.options.map((option, index) => {
-                  const optionLabel = `${name("admin.option")} ${index + 1}`;
-                  const correctLabel = `${name("admin.correct")} ${optionLabel.toLocaleLowerCase("ru")}`;
-                  const deleteLabel = `${name("common.delete")} ${optionLabel.toLocaleLowerCase("ru")}`;
-                  return (
-                    <div key={index} className={styles.option}>
-                      <label className={styles.correct} title={correctLabel}>
-                        <input type="radio" name={`correct-${question.id}`} checked={question.correctIndex === index}
-                          onChange={() => updateQuestion(question.id, { correctIndex: index })} />
-                        <span className="sr-only">{correctLabel}</span>
-                      </label>
-                      <label className={styles.field}>
-                        <span className="sr-only">{optionLabel}</span>
-                        <input type="text" placeholder={optionLabel} value={option}
-                          onChange={(event) => updateQuestion(question.id, {
-                            options: question.options.map((text, i) => i === index ? event.target.value : text),
-                          })} />
-                      </label>
-                      <button type="button" className={styles.iconButton} disabled={question.options.length <= 2}
-                        aria-label={deleteLabel} title={deleteLabel} onClick={() => {
-                          let correctIndex = question.correctIndex;
-                          if (index === correctIndex) correctIndex = -1;
-                          else if (index < correctIndex) correctIndex--;
-                          updateQuestion(question.id, { options: question.options.filter((_, i) => i !== index), correctIndex });
-                        }}>
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </fieldset>
-              <div className={styles.fieldActions}>
-                <button type="button" className="button button-secondary"
-                  onClick={() => updateQuestion(question.id, { options: [...question.options, ""] })}>
-                  <Plus size={15} aria-hidden="true" />{name("admin.addOption")}
-                </button>
-              </div>
-              <label className={styles.field}>
-                {name("admin.explanation")}
-                <textarea rows={2} value={question.explanation}
-                  onChange={(event) => updateQuestion(question.id, { explanation: event.target.value })} />
-              </label>
+              <QuizQuestionFields question={question} radioGroup={`correct-${question.id}`} promptInput={promptInput}
+                onChange={(patch) => updateQuestion(question.id, patch)} />
               <div className={styles.fieldActions}>
                 <button type="button" className={`button button-secondary ${styles.remove}`}
                   onClick={() => removeQuestion(question.id)}>
