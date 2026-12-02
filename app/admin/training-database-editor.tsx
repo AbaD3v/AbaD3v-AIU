@@ -14,9 +14,11 @@ import {
   trainingRows,
   TRAINING_DATA_VERSION,
   type TrainingDatabase,
+  type TrainingRows,
 } from "@/app/lib/sql/training-database";
 import {
   publishTrainingDatabase,
+  loadTrainingCheckDatasets,
   reloadTrainingDatabase,
   useTrainingDatabase,
 } from "@/app/lib/sql/training-database-store";
@@ -26,8 +28,8 @@ import styles from "./training-database-editor.module.css";
 type Draft = { names: TrainingDatabase["names"]; rows: Record<string, string[][]> };
 const pageSize = 12;
 
-function editDatabase(config: TrainingDatabase): Draft {
-  const rows = trainingRows(config);
+function editDatabase(config: TrainingDatabase, baseline?: TrainingRows): Draft {
+  const rows = trainingRows(config, 0, baseline ? [baseline] : undefined);
   return {
     names: { ...config.names },
     rows: Object.fromEntries(tables.map(table => [
@@ -49,7 +51,7 @@ export default function TrainingDatabaseEditor() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const publishedDraft = useMemo(() => editDatabase(published.config), [published.config]);
+  const publishedDraft = useMemo(() => editDatabase(published.config, published.baseline), [published.config, published.baseline]);
   const draft = editing?.draft ?? publishedDraft;
   const table = tables.find(item => item.name === selected)!;
   const rows = draft.rows[selected];
@@ -97,12 +99,12 @@ export default function TrainingDatabaseEditor() {
         rows: Object.fromEntries(tables.map(item => [item.name, draft.rows[item.name].map(row =>
           row.map((value, index) => item.fields[index].type === "TEXT" || !value.trim() ? value : Number(value)),
         )])),
-      });
+      }, published.baseline);
       const lessonSql = Object.fromEntries(tasks.map(({ id }) => [id, {
         solution: lessonDefaults[lessonFieldKey(id, "solution")],
         example: lessonDefaults[lessonFieldKey(id, "example")],
       }]));
-      await worker.validateDatabase(config, lessonSql);
+      await worker.validateDatabase(config, lessonSql, await loadTrainingCheckDatasets(published.baseline));
       if (publish) {
         await publishTrainingDatabase(config, editing.revision);
         setEditing(null);
@@ -164,7 +166,7 @@ export default function TrainingDatabaseEditor() {
             </button>
           ))}
           <button className={styles.restore} type="button" disabled={!!busy || unavailable}
-            onClick={() => { update(editDatabase(defaultTrainingDatabase)); setNotice("Исходная база загружена в черновик. Проверьте и опубликуйте её."); }}>
+            onClick={() => { update(editDatabase(defaultTrainingDatabase, published.baseline)); setNotice("Исходная база загружена в черновик. Проверьте и опубликуйте её."); }}>
             <RotateCcw size={16} aria-hidden="true" />
             <span>Исходная база</span>
           </button>

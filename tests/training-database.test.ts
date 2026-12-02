@@ -6,7 +6,7 @@ import { buildDatabase, executeQuery, gradeQuery, validateTrainingDatabase } fro
 import { createShopData, DATASET_COUNT, datasetIdOffset, starterShopData, tables } from "../app/lib/sql/schema";
 import {
   defaultTrainingDatabase, MAX_TRAINING_CONFIG_BYTES, maxTrainingRows, parseTrainingDatabase, trainingRows,
-  trainingSql, trainingTask,
+  parseTrainingDataset, trainingSql, trainingTask,
 } from "../app/lib/sql/training-database";
 
 test("renaming the training schema and editing rows preserves all lesson checks", async () => {
@@ -52,6 +52,25 @@ test("grading uses the supplied reference SQL with the published schema", async 
   const submission = "SELECT name FROM goods";
   assert.equal(gradeQuery(SQL, "first-query", submission, config).passed, false);
   assert.equal(gradeQuery(SQL, "first-query", submission, config, reference).passed, true);
+});
+
+test("published datasets drive all eight checks and preserve edited rows", async () => {
+  const SQL = await initSqlJs();
+  const datasets = Array.from({ length: DATASET_COUNT }, (_, index) => parseTrainingDataset(createShopData(index)));
+  assert.throws(() => parseTrainingDataset({ products: datasets[0].products }), /отсутствует таблица/);
+  assert.throws(() => parseTrainingDataset({ ...datasets[0], products: [[1]] }), /схемой/);
+  const original = JSON.stringify(datasets);
+  const config = parseTrainingDatabase({
+    ...defaultTrainingDatabase,
+    rows: { products: datasets[0].products.map((row, index) => index === 0 ? [row[0], "Опубликованный товар", ...row.slice(2)] : row) },
+  }, datasets[0]);
+  for (const [index, rows] of datasets.entries()) {
+    const variant = trainingRows(config, index, datasets);
+    assert.equal(variant.products[0][1], "Опубликованный товар");
+    assert.equal(variant.orders[0][0], rows.orders[0][0]);
+  }
+  assert.equal(JSON.stringify(datasets), original, "the source datasets can be reused after grading");
+  for (const task of tasks) assert.equal(gradeQuery(SQL, task.id, task.solution, config, undefined, datasets).passed, true, task.id);
 });
 
 test("training database validation rejects duplicate names and broken relationships", async () => {

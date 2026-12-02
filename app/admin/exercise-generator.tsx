@@ -27,7 +27,7 @@ export default function ExerciseGenerator({ initialTopic, taskDifficulty }: {
   taskDifficulty?: Task["difficulty"];
 }) {
   const id = useId();
-  const { config, revision, status: databaseStatus } = useTrainingDatabase();
+  const { baseline, config, revision, status: databaseStatus } = useTrainingDatabase();
   const [open, setOpen] = useState(false);
   const [topic, setTopic] = useState(initialTopic);
   const [difficulty, setDifficulty] = useState<GenerationDifficulty>(taskDifficulty ? difficultyByTask[taskDifficulty] : "easy");
@@ -100,7 +100,7 @@ export default function ExerciseGenerator({ initialTopic, taskDifficulty }: {
     checkWorker.current = worker;
     setCheck({ revision, status: "loading" });
     try {
-      const output = await worker.run(draft.solutionSql, config);
+      const output = await worker.run(draft.solutionSql, config, baseline);
       if (checkWorker.current === worker) {
         setCheck({ revision, status: "ready", rows: output.rows.length, columns: output.columns.length, truncated: output.truncated });
       }

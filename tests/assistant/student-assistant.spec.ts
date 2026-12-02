@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { emptyProgress, emptyStudy } from "../../app/lib/sql/progress";
+import { createShopData, DATASET_COUNT } from "../../app/lib/sql/schema";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -15,6 +16,7 @@ const questions = [
   { id: "sort", prompt: "Что задаёт порядок строк?", options: ["ORDER BY", "WHERE"], correctIndex: 0, explanation: "" },
   { id: "null", prompt: "Как найти отсутствующее значение?", options: ["IS NULL", "= NULL"], correctIndex: 0, explanation: "" },
 ];
+const datasets = Array.from({ length: DATASET_COUNT }, (_, variant) => ({ variant, rows: createShopData(variant) }));
 
 async function mockCourse(page: Page, signedIn = true) {
   if (signedIn) {
@@ -44,6 +46,8 @@ async function mockCourse(page: Page, signedIn = true) {
         ] });
       case "codeproof_training_database":
         return route.fulfill({ json: { revision: "1", config: { rows: {}, names: { products: "goods", name: "title" } } } });
+      case "codeproof_training_datasets":
+        return route.fulfill({ json: url.searchParams.get("variant") === "eq.0" ? datasets[0] : datasets.slice(1) });
       case "codeproof_quizzes":
         return route.fulfill({ json: [{ task_id: taskId, questions }] });
       case "codeproof_study": {
@@ -104,6 +108,27 @@ async function checkInsertedQuestion(field: Locator, question: string) {
   await expect(field).toHaveJSProperty("selectionStart", question.length);
   await expect(field).toHaveJSProperty("selectionEnd", question.length);
 }
+
+test("практикум загружает видимую базу сразу, а скрытые наборы один раз при проверке", async ({ page }) => {
+  await mockCourse(page);
+  const requests: (string | null)[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/rest/v1/codeproof_training_datasets") requests.push(url.searchParams.get("variant"));
+  });
+  await page.goto(taskPath);
+  await replaceSql(page, "SELECT title, price FROM goods;");
+  await expect(page.getByRole("button", { name: "Запустить", exact: true })).toBeEnabled();
+  expect(requests).toContain("eq.0");
+  expect(requests).not.toContain("gt.0");
+
+  const check = page.getByRole("button", { name: "Проверить решение" });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await check.click();
+    await expect(page.getByRole("heading", { name: "Отлично, решение работает!" })).toBeVisible();
+  }
+  expect(requests.filter((variant) => variant === "gt.0")).toHaveLength(1);
+});
 
 test("подсказка вставляется мышью и клавиатурой, обновляется после ошибки SQL и не блокирует отправку", async ({ page }) => {
   const initial = "Какие столбцы нужны в моём запросе?";

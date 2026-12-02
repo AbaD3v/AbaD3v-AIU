@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { tasks, getTask, taskHref } from "@/app/lib/sql/course";
 import { trainingTables, trainingTask } from "@/app/lib/sql/training-database";
-import { reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
+import { loadTrainingCheckDatasets, reloadTrainingDatabase, useTrainingDatabase } from "@/app/lib/sql/training-database-store";
 import { SqlClient } from "@/app/lib/sql/client";
 import type { QueryResult, GradeResult, Check as SqlCheck } from "@/app/lib/sql/engine";
 import {
@@ -181,7 +181,7 @@ export default function Workspace({ taskId }: { taskId: string }) {
   const originalContent = useNameDefaults();
   const accounts = useAccounts();
   const quizQuestions = useQuizQuestions(taskId);
-  const { config, status: databaseStatus } = useTrainingDatabase();
+  const { baseline, config, status: databaseStatus } = useTrainingDatabase();
   const originalTask = getTask(taskId)!;
   const task = useMemo(() => {
     const field = (key: Parameters<typeof lessonFieldKey>[1]) => name(lessonFieldKey(taskId, key));
@@ -286,6 +286,8 @@ export default function Workspace({ taskId }: { taskId: string }) {
     if (busyRef.current || !ready || databaseStatus !== "ready" || !code.trim()) return;
     const currentRequest = ++requestId.current;
     const scope = getStudyScope();
+    const isCurrent = () => alive.current && currentRequest === requestId.current && scope === getStudyScope();
+    let submitted = false;
     function recordFailure(feedback: string) {
       setFailedAttempt({
         accountId: accounts.active?.id,
@@ -301,16 +303,14 @@ export default function Workspace({ taskId }: { taskId: string }) {
     setFeedbackCode(code);
     setBottomTab(action === "check" ? "check" : "result");
     try {
+      const datasets = action === "check" ? await loadTrainingCheckDatasets(baseline) : undefined;
+      if (!isCurrent()) return;
+      submitted = true;
       const response =
         action === "check"
-          ? await client.grade(taskId, code, config, originalContent[lessonFieldKey(taskId, "solution")])
-          : await client.run(code, config);
-      if (
-        !alive.current ||
-        currentRequest !== requestId.current ||
-        scope !== getStudyScope()
-      )
-        return;
+          ? await client.grade(taskId, code, config, originalContent[lessonFieldKey(taskId, "solution")], datasets)
+          : await client.run(code, config, baseline);
+      if (!isCurrent()) return;
       const checked = action === "check" ? (response as GradeResult) : null;
       const output = checked ? checked.result : (response as QueryResult);
       const firstFailedCheck = checked?.checks.find((check) => !check.passed);
@@ -327,18 +327,14 @@ export default function Workspace({ taskId }: { taskId: string }) {
         error: firstFailedCheck ? checkMessage(firstFailedCheck) : undefined,
       });
     } catch (error) {
-      if (
-        !alive.current ||
-        currentRequest !== requestId.current ||
-        scope !== getStudyScope()
-      )
-        return;
+      if (!isCurrent()) return;
       const message =
         error instanceof Error ? error.message : name("practice.runError");
-      recordFailure(message);
       setError(message);
       setResult(null);
       setGrade(null);
+      if (!submitted) return;
+      recordFailure(message);
       addAttempt({
         taskId,
         sql: code,

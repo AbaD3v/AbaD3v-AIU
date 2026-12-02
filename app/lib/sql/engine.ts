@@ -8,6 +8,7 @@ import {
   trainingRows,
   trainingSql,
   type TrainingDatabase,
+  type TrainingRows,
 } from "./training-database";
 
 export type QueryResult = {
@@ -29,13 +30,14 @@ export function buildDatabase(
   SQL: SqlJsStatic,
   variant = 0,
   config = defaultTrainingDatabase,
+  datasets?: TrainingRows[],
 ): Database {
   const db = new SQL.Database();
   try {
     db.run("PRAGMA foreign_keys = ON;");
     db.run(trainingSql(schemaSql, config));
     db.run("BEGIN;");
-    const data = trainingRows(config, variant);
+    const data = trainingRows(config, variant, datasets);
     for (const table of tables) {
       const statement = db.prepare(
         `INSERT INTO "${databaseIdentifier(config, table.name)}" VALUES (${table.fields.map(() => "?").join(",")})`,
@@ -59,12 +61,13 @@ export function buildDatabase(
 
 export type TrainingValidationSql = Record<string, Partial<Pick<Task, "solution" | "example">>>;
 
-export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatabase, lessonSql?: TrainingValidationSql) {
+export function validateTrainingDatabase(SQL: SqlJsStatic, config: TrainingDatabase, lessonSql?: TrainingValidationSql,
+  datasets?: TrainingRows[]) {
   const renamed = Object.keys(config.names).length > 0;
   for (let variant = 0; variant < DATASET_COUNT; variant++) {
-    const db = buildDatabase(SQL, variant, config);
+    const db = buildDatabase(SQL, variant, config, datasets);
     try {
-      const original = renamed ? buildDatabase(SQL, variant, { ...config, names: {} }) : db;
+      const original = renamed ? buildDatabase(SQL, variant, { ...config, names: {} }, datasets) : db;
       try {
         for (const task of tasks) {
           const stored = lessonSql?.[task.id];
@@ -182,6 +185,7 @@ export function gradeQuery(
   sql: string,
   config = defaultTrainingDatabase,
   referenceSql?: string,
+  datasets?: TrainingRows[],
 ): GradeResult {
   const task = getTask(taskId);
   if (!task) throw new Error("Задание не найдено.");
@@ -190,7 +194,7 @@ export function gradeQuery(
   const labels = ["Учебная база", "Другие данные", "Граничные случаи"];
   const solution = trainingSql(referenceSql ?? task.solution, config);
   for (let variant = 0; variant < DATASET_COUNT; variant++) {
-    const db = buildDatabase(SQL, variant, config);
+    const db = buildDatabase(SQL, variant, config, datasets);
     try {
       const actual = executeQuery(db, sql);
       const expected = executeQuery(db, solution);
