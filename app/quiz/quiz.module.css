@@ -10,6 +10,20 @@
 .review { display: grid; gap: 16px; margin: 28px 0; }
 .review h2, .review h3 { margin: 0; }
 .review h3 { font-size: 1rem; line-height: 1.6; }
+.reviewAction { justify-self: start; }
+.assistantInvite a { color: var(--green); text-decoration: underline; }
+.assistantReview {
+  display: grid;
+  gap: 12px;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.exercise { padding: 12px 16px; border-radius: 8px; background: var(--soft); }
+.exercise h4 { font-size: .95rem; font-weight: 650; }
+.exercise p { margin-top: 4px; line-height: 1.6; }
 .options { display: grid; gap: 10px; border: 0; padding: 0; min-width: 0; }
 .options legend { margin-bottom: 14px; font-weight: 600; }
 .option { display: block; width: 100%; padding: 16px; text-align: left; border: 1px solid #c6d7cf; border-radius: 12px; background: #fff; color: #203b30; cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; }
