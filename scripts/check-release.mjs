@@ -7,7 +7,7 @@ const env = {
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
 };
 
-for (const script of ["lint", "typecheck", "test", "build", "test:e2e"]) {
+for (const script of ["lint", "typecheck", "test", "build", "test:e2e", "test:e2e:assistant"]) {
   const result = spawnSync(process.execPath, [process.env.npm_execpath, "run", script], {
     env,
     stdio: "inherit",

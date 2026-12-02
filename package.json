@@ -9,9 +9,10 @@
     "lint": "eslint",
     "predev": "node scripts/prepare-sql.mjs",
     "prebuild": "node scripts/prepare-sql.mjs",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --import tsx --test tests/*.test.ts supabase/functions/sql-assistant/index.test.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "test:e2e": "playwright test",
+    "test:e2e:assistant": "playwright test --config playwright.assistant.config.ts",
     "check:release": "node scripts/check-release.mjs"
   },
   "dependencies": {
