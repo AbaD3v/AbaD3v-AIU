@@ -1,4 +1,4 @@
-import type { GradeResult, QueryResult } from "./engine";
+import type { GradeResult, QueryResult, TrainingValidationSql } from "./engine";
 import type { TrainingDatabase } from "./training-database";
 
 export class SqlClient {
@@ -88,14 +88,14 @@ export class SqlClient {
     return this.send("run", { sql, database }) as Promise<QueryResult>;
   }
 
-  async grade(taskId: string, sql: string, database?: TrainingDatabase): Promise<GradeResult> {
+  async grade(taskId: string, sql: string, database?: TrainingDatabase, referenceSql?: string): Promise<GradeResult> {
     await this.init();
-    return this.send("grade", { taskId, sql, database }) as Promise<GradeResult>;
+    return this.send("grade", { taskId, sql, database, referenceSql }) as Promise<GradeResult>;
   }
 
-  async validateDatabase(database: TrainingDatabase) {
+  async validateDatabase(database: TrainingDatabase, lessonSql?: TrainingValidationSql) {
     await this.init();
-    await this.send("validate-database", { database }, 15000);
+    await this.send("validate-database", { database, lessonSql }, 15000);
   }
 
   destroy(message = "Выполнение отменено.") {

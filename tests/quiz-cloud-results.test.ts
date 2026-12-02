@@ -32,10 +32,18 @@ test("cloud quiz results retry durably, serialize completions and isolate accoun
   let holdRead: Promise<void> | undefined;
   let writes = 0;
   let unsubscribe: (() => void) | undefined;
+  const published = [
+    { id: "published", prompt: "Как начать запрос?", options: ["SELECT", "ORDER BY"],
+      correctIndex: 0, explanation: "SELECT выбирает столбцы." },
+    { id: "sort", prompt: "Как отсортировать строки?", options: ["ORDER BY", "WHERE"],
+      correctIndex: 0, explanation: "ORDER BY задаёт порядок." },
+  ];
   client.auth.getSession = (async () => ({ data: { session: userId ? { user: { id: userId, email: "student@example.com" } } : null }, error: null })) as typeof client.auth.getSession;
   client.from = ((table: string) => {
     if (table === "codeproof_quizzes") {
-      return { select: async () => ({ data: [], error: null }) };
+      return { select: async () => ({
+        data: ["first-query", "premium-products"].map((task_id) => ({ task_id, questions: published })), error: null,
+      }) };
     }
     const filters = new Map<string, unknown>();
     let payload: Partial<Row> | undefined;
@@ -78,7 +86,8 @@ test("cloud quiz results retry durably, serialize completions and isolate accoun
     const scope = getStudyScope();
     const taskId = "first-query";
     const questions = getQuizQuestions(taskId);
-    assert.ok(questions.length, "load published questions before completing an attempt");
+    assert.deepEqual(questions, published);
+    assert.deepEqual(getQuizQuestions("out-of-stock"), [], "cloud quizzes have no bundled fallback");
     const answers = questions.map((question) => question.correctIndex);
     const first = completeQuiz(taskId, questions, answers, scope).result;
     assert.equal(await saveCloudQuizResult(taskId, first, scope), true);

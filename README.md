@@ -133,10 +133,12 @@ npm start
 
 ## Подключение Supabase
 
-1. Создайте отдельный проект Supabase для CodeProof SQL и выполните в **SQL Editor** миграции [202611250001_codeproof.sql](supabase/migrations/202611250001_codeproof.sql) и [20261125113111_training_database.sql](supabase/migrations/20261125113111_training_database.sql) по порядку.
+1. Создайте отдельный проект Supabase для CodeProof SQL и примените миграции из [supabase/migrations](supabase/migrations) по порядку. Миграция [20261202123517_publish_course_content.sql](supabase/migrations/20261202123517_publish_course_content.sql) заполняет исходные тексты и тесты с сохранением опубликованных правок.
 2. В **Authentication → URL Configuration** укажите адрес сайта в **Site URL**. Добавьте точные адреса страницы аккаунта, например `https://ваш-домен/account/` и `http://localhost:3000/account/`, в список разрешённых перенаправлений.
 3. Включите регистрацию по электронной почте и её подтверждение. Для отправки писем студентам вне команды проекта настройте [свой SMTP](https://supabase.com/docs/guides/auth/auth-smtp).
 4. Скопируйте `.env.example` в `.env.local`. Заполните `NEXT_PUBLIC_SUPABASE_URL` адресом проекта и `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` ключом `sb_publishable_…`. При публикации задайте эти переменные в окружении сборки и заново выполните `npm run build`. В статическую сборку попадает публичный ключ. Доступ к строкам проверяют политики PostgreSQL.
+
+Тексты, названия и SQL-материалы хранятся в `codeproof_site_names`. При сбросе правки сайт показывает `default_value`, а при публикации используется `value`. В облачном режиме тесты читаются из `codeproof_quizzes`. Пустой массив вопросов отключает тест.
 
 ### SQL-помощник
 

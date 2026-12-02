@@ -100,6 +100,8 @@ export const staticNames = {
   "catalog.heading": "От первого SELECT до анализа продаж.",
   "catalog.startHeading": "Твоя первая работа с настоящими данными.",
   "catalog.databaseHeading": "Данные одного интернет-магазина.",
+  "catalog.heroSqlFile": "first_query.sql",
+  "catalog.heroSql": "SELECT name, price\nFROM products\nWHERE price > 100;",
 
   "practice.sqlQuery": "SQL-запрос",
   "practice.editor": "Редактор SQL",
@@ -108,6 +110,11 @@ export const staticNames = {
   "practice.previousTask": "Предыдущее задание",
   "practice.nextTask": "Следующее задание",
   "practice.info": "Информация о задании",
+  "practice.assistantToggle": "ИИ-помощник",
+  "practice.assistantTitle": "Помощник по SQL",
+  "practice.assistantClose": "Закрыть помощник",
+  "practice.assistantQuestion": "Задать вопрос",
+  "practice.assistantSend": "Отправить",
   "practice.hints": "Подсказки",
   "practice.theory": "Теория",
   "practice.context": "КОНТЕКСТ",
@@ -174,10 +181,13 @@ export const staticNames = {
 
   "reference.eyebrow": "ОБЪЯСНЕНИЯ И ПРИМЕРЫ",
   "reference.heading": "SQL под рукой.",
+  "reference.description": "Короткая теория, рабочие примеры и задания, в которых можно сразу попробовать.",
   "reference.search": "Поиск в справочнике",
   "reference.searchPlaceholder": "Например: JOIN, NULL или группировка",
   "reference.dialect": "Диалект SQLite",
   "reference.order": "ПОРЯДОК ЗАПИСИ ЗАПРОСА",
+  "reference.orderSteps": "SELECT\nFROM\nJOIN … ON\nWHERE\nGROUP BY\nHAVING\nORDER BY\nLIMIT",
+  "reference.orderExplanation": "Логически строки сначала формируются через FROM / JOIN, затем фильтруются и группируются. Сортировка и LIMIT применяются к итоговому результату.",
   "reference.tryTask": "Попробовать на задаче",
   "reference.empty": "Ничего не найдено",
 
@@ -240,6 +250,7 @@ export const staticNames = {
   "notes.temporary": "Только в этой вкладке",
   "notes.autoSave": "Сохраняется автоматически",
   "notes.input": "Заметки по SQL",
+  "notes.placeholder": "Например:\n\nWHERE фильтрует строки, а HAVING — группы.\n\nЧтобы найти строки без пары, использую LEFT JOIN и IS NULL.\n\nМой полезный запрос:\n",
 
   "quiz.question": "Вопрос",
   "quiz.choose": "Выбери ответ на вопрос",
@@ -488,8 +499,8 @@ const allNameFields: NameField[] = [
 ];
 export const nameDefaults = new Map(allNameFields.map(({ key, original }) => [key, original]));
 
-export function resolveName(key: NameKey, values: NameValues) {
-  const original = nameDefaults.get(key) ?? "";
+export function resolveName(key: NameKey, values: NameValues, defaults?: NameValues) {
+  const original = defaults?.[key] ?? nameDefaults.get(key) ?? "";
   if (values[key] !== undefined) return values[key];
   if (key.startsWith("reference.card.") && key.endsWith(".title")) {
     const taskId = key.slice("reference.card.".length, -".title".length);

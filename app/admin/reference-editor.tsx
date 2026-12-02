@@ -12,7 +12,7 @@ import {
   type NameChanges, type ReferenceCardField,
 } from "@/app/lib/site-names/registry";
 import {
-  refreshCloudNames, saveSiteNames, useNamesLoadStatus, useNameValues,
+  refreshCloudNames, saveSiteNames, useNameDefaults, useNamesLoadStatus, useNameValues,
 } from "@/app/lib/site-names/store";
 import layout from "./practice-content-editor.module.css";
 import styles from "./reference-editor.module.css";
@@ -30,6 +30,7 @@ function matchesCard({ title, tags }: { title: string; tags: string }, query: st
 
 export default function ReferenceEditor() {
   const stored = useNameValues();
+  const defaults = useNameDefaults();
   const database = useTrainingDatabase();
   const loadStatus = useNamesLoadStatus();
   const [selectedId, select] = useState(tasks[0].id);
@@ -45,12 +46,12 @@ export default function ReferenceEditor() {
     task,
     number: String(index + 1).padStart(2, "0"),
     keys: referenceCardFields.map((field) => referenceCardKey(task.id, field)),
-    saved: resolveReferenceCard(task, stored, database.config),
-  })), [stored, database.config]);
+    saved: resolveReferenceCard(task, stored, database.config, defaults),
+  })), [stored, database.config, defaults]);
   const query = search.trim().toLocaleLowerCase("ru");
   const results = cards.filter(({ saved }) => matchesCard(saved, query));
   const active = results.find(({ task }) => task.id === selectedId) ?? results[0];
-  const card = active && resolveReferenceCard(active.task, draft, database.config);
+  const card = active && resolveReferenceCard(active.task, draft, database.config, defaults);
   const dirty = active?.keys.some((key) => key in changes);
   const canRestore = active?.keys.some((key) =>
     typeof changes[key] === "string" || (stored[key] !== undefined && changes[key] !== null));
@@ -155,7 +156,7 @@ export default function ReferenceEditor() {
             if (!items.length) return null;
             return (
               <div className={layout.group} key={id}>
-                <h3>{id}. {resolveName(`module.${id}`, stored)}</h3>
+                <h3>{id}. {resolveName(`module.${id}`, stored, defaults)}</h3>
                 {items.map(({ task, keys, saved }) => (
                   <button type="button" key={task.id} disabled={saving}
                     aria-current={task.id === active?.task.id ? "true" : undefined}
@@ -180,7 +181,7 @@ export default function ReferenceEditor() {
             <header className={layout.header}>
               <div className={layout.context}>
                 <BookOpen size={16} aria-hidden="true" />
-                {resolveName(`module.${active.task.module}`, stored)}
+                {resolveName(`module.${active.task.module}`, stored, defaults)}
               </div>
               <h2>{active.saved.title}</h2>
             </header>
@@ -222,7 +223,7 @@ export default function ReferenceEditor() {
                   {card.example}
                 </pre>
                 <Link className="text-link" href={taskHref(active.task.id)}>
-                  {resolveName("reference.tryTask", stored)}
+                  {resolveName("reference.tryTask", stored, defaults)}
                   <ArrowUpRight size={15} aria-hidden="true" />
                 </Link>
               </article>

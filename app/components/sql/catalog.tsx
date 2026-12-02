@@ -151,17 +151,16 @@ export default function Catalog() {
           <div className="mini-query">
             <div>
               <Terminal size={13} />
-              <span>first_query.sql</span>
+              <span>{name("catalog.heroSqlFile")}</span>
               <i />
               <i />
               <i />
             </div>
             <code>
-              <em>SELECT</em> name, price
-              <br />
-              <em>FROM</em> products
-              <br />
-              <em>WHERE</em> price &gt; <b>100</b>;
+              {name("catalog.heroSql").split(/(\b(?:SELECT|FROM|WHERE)\b|\b\d+\b)/g).map((part, index) => {
+                if (index % 2 === 0) return part;
+                return /^\d/.test(part) ? <b key={index}>{part}</b> : <em key={index}>{part}</em>;
+              })}
             </code>
             <span className="mini-query-result">
               <Check size={12} />

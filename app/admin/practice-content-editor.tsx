@@ -9,7 +9,7 @@ import {
   type NameChanges, type NameKey, type NameValues,
 } from "@/app/lib/site-names/registry";
 import {
-  refreshCloudNames, saveSiteNames, useNamesLoadStatus, useNameValues,
+  refreshCloudNames, saveSiteNames, useNameDefaults, useNamesLoadStatus, useNameValues,
 } from "@/app/lib/site-names/store";
 import ExerciseGenerator from "./exercise-generator";
 import styles from "./practice-content-editor.module.css";
@@ -59,8 +59,8 @@ sections.push(
   { id: "shared", title: "Общие подписи", fields: interfaceFields("common.") },
 );
 
-function titleOf(section: Section, values: NameValues) {
-  return section.titleKey ? resolveName(section.titleKey, values) : section.title;
+function titleOf(section: Section, values: NameValues, defaults: NameValues) {
+  return section.titleKey ? resolveName(section.titleKey, values, defaults) : section.title;
 }
 
 function topicOf(key: NameKey) {
@@ -72,6 +72,7 @@ function topicOf(key: NameKey) {
 
 export default function PracticeContentEditor() {
   const stored = useNameValues();
+  const defaults = useNameDefaults();
   const status = useNamesLoadStatus();
   const [selectedId, select] = useState(tasks[0].id);
   const [search, setSearch] = useState("");
@@ -85,10 +86,10 @@ export default function PracticeContentEditor() {
   const query = search.trim().toLocaleLowerCase("ru");
   const matches = (text: string) => text.toLocaleLowerCase("ru").includes(query);
   const results = sections.flatMap((section) => {
-    const moduleName = section.module ? resolveName(`module.${section.module}`, stored) : "";
-    if (!query || matches(titleOf(section, stored)) || matches(moduleName)) return [section];
+    const moduleName = section.module ? resolveName(`module.${section.module}`, stored, defaults) : "";
+    if (!query || matches(titleOf(section, stored, defaults)) || matches(moduleName)) return [section];
     const fields = section.fields.filter(({ key, label }) =>
-      matches(label) || matches(resolveName(key, stored)) || matches(key));
+      matches(label) || matches(resolveName(key, stored, defaults)) || matches(key));
     return fields.length ? [{ ...section, fields }] : [];
   });
   const active = results.find((section) => section.id === selectedId) ?? results[0];
@@ -105,7 +106,7 @@ export default function PracticeContentEditor() {
     setNotice("");
     setChanges((current) => {
       const next = { ...current };
-      if (value === null ? stored[key] === undefined : value === resolveName(key, stored)) {
+      if (value === null ? stored[key] === undefined : value === resolveName(key, stored, defaults)) {
         delete next[key];
       } else {
         next[key] = value;
@@ -155,7 +156,7 @@ export default function PracticeContentEditor() {
             value={search} onChange={(event) => setSearch(event.target.value)} />
         </label>
         <div className={styles.outline}>
-          {[...modules.map(({ id }) => ({ id, title: resolveName(`module.${id}`, stored) })),
+          {[...modules.map(({ id }) => ({ id, title: resolveName(`module.${id}`, stored, defaults) })),
             { id: 0, title: "Тексты интерфейса" }].map((group) => {
               const items = results.filter((item) => (item.module ?? 0) === group.id);
               if (!items.length) return null;
@@ -164,7 +165,7 @@ export default function PracticeContentEditor() {
                 {items.map((item) => (
                   <button type="button" key={item.id} aria-current={item.id === active?.id ? "true" : undefined}
                     onClick={() => { select(item.id); setTopic("Все поля"); }}>
-                    <span>{titleOf(item, stored)}</span>
+                    <span>{titleOf(item, stored, defaults)}</span>
                     {sections.find((section) => section.id === item.id)?.fields.some(({ key }) => key in changes)
                       && <span className={styles.dot} aria-label="Есть изменения" />}
                   </button>
@@ -178,12 +179,12 @@ export default function PracticeContentEditor() {
           <>
             <header className={styles.header}>
               <div className={styles.context}><BookOpen size={16} aria-hidden="true" />
-                {active.module ? resolveName(`module.${active.module}`, stored) : "Тексты интерфейса"}
+                {active.module ? resolveName(`module.${active.module}`, stored, defaults) : "Тексты интерфейса"}
                 <ChevronRight size={14} aria-hidden="true" />
                 {active.titleKey ? "Задание" : active.module ? "Модуль" : "Практикум"}
               </div>
               <div className={styles.titleRow}>
-                <h2>{titleOf(active, stored)}</h2>
+                <h2>{titleOf(active, stored, defaults)}</h2>
                 <ExerciseGenerator
                   key={active.id}
                   initialTopic={activeTask?.tags.join(", ") ?? activeModule?.subtitle ?? ""}
@@ -200,7 +201,7 @@ export default function PracticeContentEditor() {
             </header>
             <div className={styles.fields}>
               {visibleFields?.map(({ key, label, kind }) => {
-                const value = resolveName(key, draft);
+                const value = resolveName(key, draft, defaults);
                 const modified = key in changes;
                 const variables = variablesIn(key);
                 const inputProps = {

@@ -18,6 +18,7 @@ const initial: NameValues = {};
 let snapshot = { raw: null as string | null, values: initial };
 const listeners = new Set<() => void>();
 let cloudNames: NameValues = {};
+let cloudDefaults: NameValues = initial;
 let cloudRequest = 0;
 type LoadStatus = "loading" | "ready" | "error";
 let loadStatus: LoadStatus = cloudEnabled ? "loading" : "ready";
@@ -29,18 +30,23 @@ export async function refreshCloudNames() {
   notify();
   try {
     const next: NameValues = {};
+    const defaults: NameValues = {};
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await getSupabase().from("codeproof_site_names")
-        .select("key, value").order("key").range(offset, offset + pageSize - 1);
+        .select("key, value, default_value").order("key").range(offset, offset + pageSize - 1);
       if (request !== cloudRequest) return;
       if (error) throw error;
-      for (const { key, value } of data) {
-        if (nameDefaults.has(key as NameKey) && typeof value === "string") next[key as NameKey] = value;
+      for (const row of data) {
+        const key = row.key as NameKey;
+        if (!nameDefaults.has(key)) continue;
+        if (typeof row.value === "string") next[key] = row.value;
+        if (typeof row.default_value === "string") defaults[key] = row.default_value;
       }
       if (data.length < pageSize) break;
     }
     cloudNames = next;
+    cloudDefaults = defaults;
     loadStatus = "ready";
   } catch {
     if (request !== cloudRequest) return;
@@ -108,13 +114,18 @@ export function useNameValues() {
   return useSyncExternalStore(subscribe, readNames, () => initial);
 }
 
+export function useNameDefaults() {
+  return useSyncExternalStore(subscribe, () => cloudDefaults, () => initial);
+}
+
 export function useNamesLoadStatus() {
   return useSyncExternalStore(subscribe, () => loadStatus, () => cloudEnabled ? "loading" : "ready");
 }
 
 export function useSiteNames() {
   const values = useNameValues();
-  return useCallback((key: NameKey) => resolveName(key, values), [values]);
+  const defaults = useNameDefaults();
+  return useCallback((key: NameKey) => resolveName(key, values, defaults), [values, defaults]);
 }
 
 export async function saveSiteNames(changes: NameChanges) {
@@ -127,7 +138,7 @@ export async function saveSiteNames(changes: NameChanges) {
   for (const [key, value] of Object.entries(changes) as [NameKey, unknown][]) {
     if (!nameDefaults.has(key)) throw new Error("Неизвестное название.");
     if (value !== null && (typeof value !== "string" || !value.trim())) {
-      throw new Error(`${resolveName("admin.nameEmpty", values)}: ${nameDefaults.get(key)}.`);
+      throw new Error(`${resolveName("admin.nameEmpty", values, cloudDefaults)}: ${resolveName(key, initial, cloudDefaults)}.`);
     }
     if (typeof value === "string" && value.trim().length > MAX_NAME_LENGTH) {
       throw new Error(`Текст должен содержать не более ${MAX_NAME_LENGTH} символов.`);

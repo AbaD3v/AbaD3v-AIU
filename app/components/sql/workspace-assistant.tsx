@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { MessageCircle, Send } from "lucide-react";
 import { practiceAccountHref } from "@/app/lib/accounts/registration";
+import { useSiteNames } from "@/app/lib/site-names/store";
 import { taskHref } from "@/app/lib/sql/course";
 import { useSqlAssistantThread, useSuggestedSqlQuestion, type SqlAssistantRequest, type SqlAssistantTurn } from "@/app/lib/sql/assistant";
 import { AssistantAnswer } from "./assistant-response";
@@ -26,11 +27,12 @@ export default function WorkspaceAssistant({
   signedIn, sessionReady, ...chatProps
 }: Props) {
   const assistant = useSqlAssistantThread(chatProps.context.taskId);
+  const name = useSiteNames();
 
   return (
     <aside className={styles.panel} aria-labelledby="sql-assistant-heading">
       <h2 id="sql-assistant-heading" className={styles.heading}>
-        <MessageCircle size={18} aria-hidden="true" />Помощник по SQL
+        <MessageCircle size={18} aria-hidden="true" />{name("practice.assistantTitle")}
       </h2>
       {!sessionReady ? <p role="status">Проверяем вход…</p> : !signedIn ? (
         <>
@@ -48,6 +50,7 @@ function Conversation({
   assistant, context, failure, open, contextStatus, onReloadContext,
 }: Omit<Props, "signedIn" | "sessionReady"> & { assistant: ReturnType<typeof useSqlAssistantThread> }) {
   const [question, setQuestion] = useState("");
+  const name = useSiteNames();
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const moveCaretToEnd = useRef(false);
@@ -134,7 +137,7 @@ function Conversation({
         ) : <p className={styles.empty}>Задайте вопрос о текущем задании.</p>}
       </div>
       <form className={styles.composer} onSubmit={submitQuestion}>
-        <label htmlFor="sql-assistant-question">Задать вопрос</label>
+        <label htmlFor="sql-assistant-question">{name("practice.assistantQuestion")}</label>
         <div className={styles.questionField}>
           <textarea id="sql-assistant-question" ref={input} rows={1} maxLength={2000} value={question}
             enterKeyHint="send" onChange={(event) => setQuestion(event.target.value)}
@@ -151,7 +154,7 @@ function Conversation({
           )}
         </div>
         <button className="button button-primary" type="submit" disabled={!canSend}>
-          <Send size={14} aria-hidden="true" />Отправить
+          <Send size={14} aria-hidden="true" />{name("practice.assistantSend")}
         </button>
       </form>
     </>

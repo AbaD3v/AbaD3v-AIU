@@ -114,7 +114,7 @@ export function getQuizQuestions(taskId: string): QuizQuestion[] {
   if (typeof window === "undefined") return empty;
   if (cloudEnabled) {
     if (!cloudQuestions) return empty;
-    return cloudQuestions.get(taskId) ?? initial.get(taskId) ?? empty;
+    return cloudQuestions.get(taskId) ?? empty;
   }
   let raw: string | null;
   try { raw = window.localStorage.getItem(prefix + taskId); }

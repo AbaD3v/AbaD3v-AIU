@@ -10,7 +10,7 @@ import {
   type NameChanges,
   type NameKey,
 } from "@/app/lib/site-names/registry";
-import { refreshCloudNames, saveSiteNames, useNamesLoadStatus, useNameValues } from "@/app/lib/site-names/store";
+import { refreshCloudNames, saveSiteNames, useNameDefaults, useNamesLoadStatus, useNameValues } from "@/app/lib/site-names/store";
 import layout from "@/app/admin/practice-content-editor.module.css";
 import styles from "./site-names-editor.module.css";
 
@@ -33,6 +33,7 @@ function inputId(key: NameKey) {
 
 export default function SiteNamesEditor() {
   const stored = useNameValues();
+  const defaults = useNameDefaults();
   const loadStatus = useNamesLoadStatus();
   const [selectedId, select] = useState(nameGroups[0].id);
   const [editedMatch, setEditedMatch] = useState<NameKey | null>(null);
@@ -43,7 +44,7 @@ export default function SiteNamesEditor() {
   const [saving, setSaving] = useState(false);
   const count = Object.keys(changes).length;
   const disabled = saving || loadStatus !== "ready";
-  const name = (key: NameKey) => resolveName(key, stored);
+  const name = (key: NameKey) => resolveName(key, stored, defaults);
   const draft = mergeNameChanges(stored, changes);
   const query = search.trim().toLocaleLowerCase("ru");
   const matches = (value: string) => value.toLocaleLowerCase("ru").includes(query);
@@ -52,7 +53,7 @@ export default function SiteNamesEditor() {
     groups: groups.flatMap((group) => {
       const fields = matches(title) || matches(group.title) ? group.fields : group.fields.filter(({ key, original }) =>
         key === editedMatch || matches(original) || matches(key) ||
-        matches(name(key)) || matches(resolveName(key, draft)),
+        matches(name(key)) || matches(resolveName(key, draft, defaults)),
       );
       const dirty = group.fields.some(({ key }) => key in changes);
       return fields.length ? [{ ...group, fields, dirty }] : [];
@@ -150,7 +151,7 @@ export default function SiteNamesEditor() {
             </header>
             <div className={layout.fields}>
               {active.fields.map(({ key, original }) => {
-                const value = resolveName(key, draft);
+                const value = resolveName(key, draft, defaults);
                 const pending = key in changes;
                 const variables = variablesByKey.get(key) ?? [];
                 const id = inputId(key);
