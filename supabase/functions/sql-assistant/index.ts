@@ -24,7 +24,9 @@ const supabaseTimeoutMs = 5000;
 const maxRequestBytes = 128 * 1024;
 const maxResponseBytes = 256 * 1024;
 const maxQuizCount = 10;
-const maxMistakes = 20;
+const maxMistakes = 100;
+const maxSchemaLength = 12000;
+const identifier = /^[a-z_][a-z0-9_]{0,47}$/i;
 const headers = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, x-client-info, content-type, x-region",
@@ -89,8 +91,22 @@ function taskId(context: Record<string, unknown>) {
   return id;
 }
 
-function task(context: Record<string, unknown>): Task {
-  return { taskId: taskId(context), taskText: field(context, "taskText", 6000), schema: field(context, "schema", 12000) };
+function studentSchema(context: Record<string, unknown>) {
+  if (typeof context.schema === "string") return field(context, "schema", maxSchemaLength);
+  const tables = Object.entries(record(context.schema) ?? {});
+  if (!tables.length || tables.length > 32) invalid("schema", "ожидается текст или список таблиц со столбцами");
+  const schema = tables.map(([table, columns]) => {
+    if (!identifier.test(table) || !Array.isArray(columns) || !columns.length || columns.length > 64
+        || !columns.every((column: unknown) => typeof column === "string" && identifier.test(column))) {
+      invalid("schema", "некорректные имена таблиц или столбцов");
+    }
+    return `${table} (${columns.join(", ")})`;
+  }).join("\n");
+  return field({ schema }, "schema", maxSchemaLength);
+}
+
+function task(context: Record<string, unknown>, schema = field(context, "schema", maxSchemaLength)): Task {
+  return { taskId: taskId(context), taskText: field(context, "taskText", 6000), schema };
 }
 
 function topic(context: Record<string, unknown>): Omit<Topic, "schema"> {
@@ -107,9 +123,9 @@ function parseRequest(value: unknown): AssistantRequest {
   const mode = input?.mode;
   switch (mode) {
     case "explain-error":
-      return { mode, context: { ...task(context), sql: field(context, "sql", 20000), feedback: field(context, "feedback", 4000) } };
+      return { mode, context: { ...task(context, studentSchema(context)), sql: field(context, "sql", 20000), feedback: field(context, "feedback", 4000) } };
     case "ask":
-      return { mode, context: { ...task(context), sql: field(context, "sql", 20000, true), question: field(context, "question", 2000) } };
+      return { mode, context: { ...task(context, studentSchema(context)), sql: field(context, "sql", 20000, true), question: field(context, "question", 2000) } };
     case "review-quiz": {
       const mistakes = context.mistakes;
       if (!Array.isArray(mistakes) || mistakes.length < 1 || mistakes.length > maxMistakes) {
@@ -131,7 +147,7 @@ function parseRequest(value: unknown): AssistantRequest {
       return { mode, context: { ...task(context), ...topic(context), count } };
     }
     case "generate-exercise":
-      return { mode, context: { schema: field(context, "schema", 12000), ...topic(context) } };
+      return { mode, context: { schema: field(context, "schema", maxSchemaLength), ...topic(context) } };
     default:
       return invalid("mode", "неизвестный режим");
   }

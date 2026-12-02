@@ -136,6 +136,23 @@ test("active admins can also ask, without using the generation gate", async () =
   assert.equal(calls.quota[0].p_admin_only, false);
 });
 
+test("student workspace schema maps are validated and sent to the model as text", async () => {
+  const { handle, calls } = setup();
+  const schema = { goods: ["title", "price"], customers: ["id"] };
+  const sql = "SELECT title FROM goods";
+  for (const [mode, extra] of [
+    ["ask", { question: "Как отфильтровать цену?" }],
+    ["explain-error", { feedback: "Не хватает столбца price." }],
+  ]) {
+    const response = await handle(post({ mode, context: { ...task, schema, sql, ...extra } }));
+    assert.equal(response.status, 200);
+    assert.equal(JSON.parse(calls.groq.at(-1).messages[1].content).schema, "goods (title, price)\ncustomers (id)");
+  }
+  const badSchema = { goods: ["title", "price;"] };
+  await checkError(await handle(post({ ...ask, context: { ...ask.context, schema: badSchema } })), 400, "invalid_input");
+  assert.equal(calls.groq.length, 2);
+});
+
 test("Supabase JS invoke unwraps the HTTP body and exposes errors to the client", async () => {
   const { handle } = setup();
   const client = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {
